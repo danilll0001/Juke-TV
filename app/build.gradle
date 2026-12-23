@@ -7,8 +7,8 @@ android {
         applicationId 'de.horizonhome.tv'
         minSdk 28
         targetSdk 34
-        versionCode 14
-        versionName '0.13.0-juke'
+        versionCode 15
+        versionName '0.14.0-juke'
     }
     flavorDimensions 'entry'
     productFlavors {

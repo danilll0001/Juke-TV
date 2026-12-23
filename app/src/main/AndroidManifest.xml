@@ -3,7 +3,7 @@
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- Normal install-time permission: read whether Wi-Fi, Ethernet or nothing is connected
-         for the status icon. No internet permission, no location, no Wi-Fi scanning. -->
+         for the status icon. No location permission, no Wi-Fi scanning. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
         <intent>
@@ -26,6 +26,10 @@
         <package android:name="com.android.tv" />
         <package android:name="com.droidlogic.android.tv" />
         <package android:name="com.google.android.tv.inputplayer" />
+        <!-- Settings apps: looked up to open their Bluetooth / accessories page. -->
+        <package android:name="com.android.tv.settings" />
+        <package android:name="com.google.android.tvsettings" />
+        <package android:name="com.android.settings" />
     </queries>
     <!-- Update check against GitHub releases, and installing the new APK on request. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -55,5 +59,16 @@
             android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustNothing" />
+    
+        <!-- Lets Juke TV ask which song is playing (media sessions need an enabled notification listener). Reads no notification. -->
+        <service
+            android:name=".stage.MediaWatcher"
+            android:exported="true"
+            android:label="@string/lyrics_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

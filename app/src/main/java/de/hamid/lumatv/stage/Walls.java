@@ -121,21 +121,26 @@ final class Walls {
     /** Replaces the list of own photos (content URIs from the folder HorizonHome). */
     static synchronized void setOwn(List<String> uris) {
         OWN.clear();
-        for (String uri : uris) {
-            String id = "usr:" + uri;
-            OWN.put(id, new Wall(id, R.string.st_own_photo, null, 0, true, W, clock(W), light(W), light(W), .30f, 2, false, true, uri));
-        }
+        for (String uri : uris) OWN.put("usr:" + uri, ownWall("usr:" + uri));
+    }
+
+    static boolean isOwn(String id) { return id != null && id.startsWith("usr:"); }
+
+    private static Wall ownWall(String id) {
+        return new Wall(id, R.string.st_own_photo, null, 0, true, W, clock(W), light(W), light(W), .30f, 2, false, true, id.substring(4));
     }
 
     static synchronized List<String> ownIds() { return new ArrayList<>(OWN.keySet()); }
 
     static synchronized Wall get(String id) {
         Wall own = OWN.get(id);
-        return own != null ? own : ALL[indexOf(id)];
+        if (own != null) return own;
+        // The id carries the photo, so it can be shown before the photos were listed again.
+        return isOwn(id) ? ownWall(id) : ALL[indexOf(id)];
     }
 
     static synchronized String normalize(String id) {
-        return OWN.containsKey(id) ? id : ALL[indexOf(id)].id;
+        return isOwn(id) ? id : ALL[indexOf(id)].id;
     }
 
     static String next(String id) { return ALL[(indexOf(id) + 1) % ALL.length].id; }

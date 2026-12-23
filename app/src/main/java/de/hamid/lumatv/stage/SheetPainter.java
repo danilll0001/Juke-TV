@@ -168,36 +168,26 @@ final class SheetPainter {
 
     /** The committed (or candidate) Home, scaled to .48 with rounded corners. */
     void preview(Canvas c, Ink k, HomePainter.Frame frame) {
-        float w = 1920 * PREVIEW_SCALE, h = 1080 * PREVIEW_SCALE;
-        int save = c.saveLayer(PREVIEW_X, PREVIEW_Y, PREVIEW_X + w, PREVIEW_Y + h, null);
-        c.translate(PREVIEW_X, PREVIEW_Y);
-        c.scale(PREVIEW_SCALE, PREVIEW_SCALE);
+        preview(c, k, frame, PREVIEW_X, PREVIEW_Y, PREVIEW_SCALE, null);
+    }
+
+    /** A small Home at (px, py); {@code overlay} draws on top of it in stage coordinates. */
+    void preview(Canvas c, Ink k, HomePainter.Frame frame, float px, float py, float scale,
+                 java.util.function.Consumer<Canvas> overlay) {
+        float w = 1920 * scale, h = 1080 * scale;
+        int save = c.saveLayer(px, py, px + w, py + h, null);
+        c.translate(px, py);
+        c.scale(scale, scale);
         home.draw(c, frame);
+        if (overlay != null) overlay.accept(c);
         path.reset();
         rect.set(0, 0, 1920, 1080);
-        float r = 32 / PREVIEW_SCALE;
+        float r = 32 / scale;
         path.addRoundRect(rect, r, r, Path.Direction.CW);
         path.setFillType(Path.FillType.INVERSE_EVEN_ODD);
         c.drawPath(path, clear);
         c.restoreToCount(save);
-        if (!k.photo) g.ring(c, PREVIEW_X - 4, PREVIEW_Y - 4, w + 8, h + 8, 36, 4, k.line);
-    }
-
-    // ------------------------------------------------------------------ settings overview
-
-    void overview(Canvas c, Ink k, String title, String[] names, String[] values, int focus, String hint) {
-        title(c, k, title, 72, 64);
-        for (int i = 0; i < names.length; i++) {
-            float y = 212 + i * 120;
-            boolean f = i == focus;
-            if (f) g.round(c, 112, y, 1056, 112, 20, k.solid);
-            TextPaint p = g.font(type.manrope(500), 40, -.6f / 40, f ? k.solidInk : k.ink);
-            c.drawText(names[i], 112 + 28, g.baseline(p, y + 15, 48), p);
-            TextPaint q = g.font(type.manrope(500), 26, 0, f ? k.solidMute : k.mute);
-            c.drawText(g.ellipsize(values[i], 900), 112 + 28, g.baseline(q, y + 67, 34), q);
-            g.chevron(c, 112 + 1056 - 32 - 30, y + 41, 30, 0, 1.8f, f ? k.solidMute : k.mute);
-        }
-        hint(c, k, "OK", hint);
+        if (!k.photo) g.ring(c, px - 4, py - 4, w + 8, h + 8, 36, 4, k.line);
     }
 
     // ------------------------------------------------------------------ appearance pages
@@ -241,10 +231,18 @@ final class SheetPainter {
                 y += 72;
             }
         }
+        if (page.cards != null) cards(c, k, page.cards, page.top);
+        if (page.lines != null) {
+            TextPaint p = g.font(type.manrope(500), 22, 0, k.mute);
+            for (int i = 0; i < page.lines.size() && i < 30; i++) {
+                c.drawText(g.ellipsize(page.lines.get(i), 1640), 140, g.baseline(p, page.top + i * 25, 25), p);
+            }
+        }
         if (page.footnote != null) {
             // Pages without a preview keep the right column for quiet notes such as credits.
             TextPaint p = g.font(type.manrope(400), 24, 0, k.faint);
             if (page.preview) drawWrapped(c, p, page.footnote, 140, Math.max(y + 40, 900), 640, 32);
+            else if (page.width > 1100) drawWrapped(c, p, page.footnote, 140, Math.min(900, y + 32), page.width, 32);
             else drawWrapped(c, p, page.footnote, 1300, page.top + 48, 480, 34);
         }
         hint(c, k, "OK", page.hint);
@@ -289,6 +287,11 @@ final class SheetPainter {
             tx += 104;
         }
         float maxName = x + w - tx - (o.forward ? 28 + 24 + 16 : 24) - (o.checked ? 46 : 0);
+        // Narrow horizontal choices shrink their label before it gets cut off.
+        while (horizontal && size > 26 && p.measureText(o.label) > maxName) {
+            size -= 2;
+            p.setTextSize(size);
+        }
         String name = g.ellipsize(o.label, maxName);
         c.drawText(name, tx, g.baseline(p, nameTop, 48), p);
         float nameW = p.measureText(name);
@@ -303,7 +306,21 @@ final class SheetPainter {
         }
     }
 
-    private void drawWrapped(Canvas c, TextPaint p, String text, float x, float y, float width, float line) {
+    /** Title and body blocks in two columns. */
+    private void cards(Canvas c, Ink k, List<String[]> cards, float top) {
+        int half = (cards.size() + 1) / 2;
+        float y = top;
+        for (int i = 0; i < cards.size(); i++) {
+            if (i == half) y = top;
+            float x = i < half ? 140 : 990;
+            TextPaint p = g.font(type.manrope(600), 28, 0, k.ink);
+            c.drawText(g.ellipsize(cards.get(i)[0], 790), x, g.baseline(p, y, 36), p);
+            TextPaint q = g.font(type.manrope(400), 22, 0, k.mute);
+            y = drawWrapped(c, q, cards.get(i)[1], x, y + 38, 790, 29) + 20;
+        }
+    }
+
+    private float drawWrapped(Canvas c, TextPaint p, String text, float x, float y, float width, float line) {
         String[] words = text.split(" ");
         StringBuilder current = new StringBuilder();
         float top = y;
@@ -318,6 +335,7 @@ final class SheetPainter {
             }
         }
         if (current.length() > 0) c.drawText(current.toString(), x, g.baseline(p, top, line), p);
+        return top + line;
     }
 
     // ------------------------------------------------------------------ wallpaper gallery

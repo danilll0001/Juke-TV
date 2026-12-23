@@ -60,10 +60,25 @@ public final class StageView extends View {
         void pickFolders();
         /** Grid of photos to tick one by one. */
         void pickPhotos();
-        /** Text box with a title; calls back with the entered text. */
-        void promptText(String title, String initial, java.util.function.Consumer<String> result);
-        /** Multi-choice list of apps; calls back with the keys of the ticked ones. */
-        void chooseApps(String title, List<HomeItem> apps, List<String> checkedKeys, java.util.function.Consumer<List<String>> result);
+        /** Single-choice list; calls back with the chosen position. */
+        void choose(String title, String[] items, int checked, java.util.function.IntConsumer result);
+        /** Asks for a city name, searches it and lets the person pick one. */
+        void searchCity();
+        /** The last system messages about plugged-in devices, newest first. */
+        List<String> diagLines();
+        /** One line about the song that is playing and its words. */
+        String songInfo();
+        boolean notificationAccess();
+        /** Explains and opens the system page that allows reading the playing song. */
+        void openNotificationAccess();
+        /** Grid of photos; one tap makes that photo the background. */
+        void pickWallpaperPhoto();
+        /** Reloads the weather now, ignoring the cache. */
+        void refreshWeatherNow();
+        /** The place finding switched between automatic and by hand. */
+        void weatherAutoChanged();
+        /** Lyrics were switched on or off, or the internet source changed. */
+        void musicChanged();
         /** Looks for a newer release on GitHub. */
         void checkUpdate(boolean manual);
         /** Downloads the newer release and starts the system installer. */
@@ -83,11 +98,12 @@ public final class StageView extends View {
     }
 
     static final int S_HOME = 0, S_ALL = 1, S_SETTINGS = 2, S_BACKGROUND = 3, S_WALLPAPER = 4,
-            S_ROTATION = 5, S_LAYOUT = 6, S_TYPE = 7, S_FOCUS = 8, S_EDITOR = 9, S_TV = 10,
-            S_INPUTS = 11, S_PS4 = 12, S_CLOCK = 13, S_GREETING = 14, S_CONNECTED = 15, S_SLIDESHOW = 16, S_APPS = 17, S_APPEDIT = 18, S_SEARCH = 19, S_LANG = 20, S_STYLE = 21, S_FOLDER = 22, S_FOLDERS = 23, S_FOLDEDIT = 24, S_UPDATE = 25,
-            S_PANEL = 26, S_GENERAL = 27, S_FX = 28, S_NET = 29, S_ABOUT = 30, S_DISPLAY = 31, S_SOUNDS = 32, S_TOUR = 33;
+            S_ROTATION = 5, S_LAYOUT = 6, S_TYPE = 7, S_FOCUS = 8, S_EDITOR = 9,
+            S_INPUTS = 11, S_CLOCK = 13, S_GREETING = 14, S_CONNECTED = 15, S_SLIDESHOW = 16, S_APPS = 17, S_APPEDIT = 18, S_SEARCH = 19, S_LANG = 20, S_STYLE = 21, S_UPDATE = 25,
+            S_PANEL = 26, S_GENERAL = 27, S_FX = 28, S_NET = 29, S_ABOUT = 30, S_DISPLAY = 31, S_SOUNDS = 32, S_TOUR = 33,
+            S_HOMEHUB = 34, S_LYRICS = 35, S_LICENSES = 36, S_DIAG = 37, S_LYRLOOK = 38;
     static final int ED_HEAD = 0, ED_LEFT = 1, ED_REMOVE = 2, ED_RIGHT = 3;
-    private static final int GROUPS = 6;
+    private static final int CAP_NONE = 0, CAP_POPUP = 1, CAP_PANEL = 2;
     private static final long WALL_DELAY = 200;
 
     private final Host host;
@@ -99,6 +115,15 @@ public final class StageView extends View {
     private final PanelPainter panelPainter;
     private final TourPainter tourPainter;
     private int tourStep = -1, tourFocus, tourBlipAt;
+    private boolean tourClassic;
+    private final List<TourPainter.Option> tourOptions = new ArrayList<>();
+    /** The song that is playing, or null. */
+    private Lyrics song;
+    /** Waiting for a key to be assigned: CAP_POPUP or CAP_PANEL. */
+    private int capture;
+    private boolean captureWarn;
+    private boolean saverDemo;
+    private int saverDemoLeft;
     private long tourAt, pageAt;
     private final Sfx sfx = new Sfx();
     private int panelFocus, popIndex = -1, netKind;
@@ -126,7 +151,6 @@ public final class StageView extends View {
     /** HDMI inputs with a device plugged in; the Inputs control shows only when this is not empty. */
     private Map<String, String> connected = new LinkedHashMap<>();
     private String editKey;
-    private String folderKey;
     private String searchQuery = "";
     private boolean homeVisible;
     private String date = "";
@@ -168,7 +192,6 @@ public final class StageView extends View {
     private boolean thumbsRequested;
 
     // Settings
-    private int groupFocus;
     private final Map<Integer, int[]> pageFocus = new HashMap<>();
     private Page page;
 
@@ -249,6 +272,22 @@ public final class StageView extends View {
         invalidate();
     }
 
+    /** The song that is playing (null when none); its lines run along with the music. */
+    void setSong(Lyrics now) {
+        song = now;
+        invalidate();
+    }
+
+    /** The song info or its words changed: refresh the status line when its page is open. */
+    void songChanged() {
+        if (top() == S_LYRICS) refreshPage();
+        invalidate();
+    }
+
+    void diagChanged() {
+        if (top() == S_DIAG) refreshPage();
+    }
+
     /** Visible home controls: All apps, Inputs (only when plugged in), Settings. */
     private int[] utilKinds() {
         boolean inputs = showInputs(), net = look.netIcon;
@@ -271,22 +310,8 @@ public final class StageView extends View {
 
     /** Folders open their own list; everything else starts. */
     private void openItem(HomeItem item) {
-        if (item.key.startsWith(Look.FOLDER_PREFIX)) {
-            folderKey = item.key.substring(Look.FOLDER_PREFIX.length());
-            push(S_FOLDER);
-        } else {
-            host.launch(item);
-        }
-    }
-
-    private void chooseFolderApps(final String name) {
-        host.chooseApps(s(R.string.st_folder_apps), apps(), look.folderMembers(name), chosen -> {
-            List<String> kept = new ArrayList<String>();
-            for (int i = 0; i < chosen.size() && i < 8; i++) kept.add(chosen.get(i));
-            if (chosen.size() > 8) host.toast(s(R.string.st_folder_full));
-            if (look.saveFolder(name, kept)) { host.catalogChanged(); refreshPage(); }
-            else host.toast(s(R.string.st_save_failed));
-        });
+        if (item == null) return;
+        host.launch(item);
     }
 
     private void openUtil() {
@@ -316,7 +341,7 @@ public final class StageView extends View {
         byKey.clear();
         for (HomeItem item : items) byKey.put(item.key, item);
         rebuildHome();
-        if (top() == S_APPS || top() == S_APPEDIT || top() == S_FOLDERS || top() == S_FOLDEDIT || top() == S_FOLDER) refreshPage();
+        if (top() == S_APPS || top() == S_APPEDIT) refreshPage();
         if (top() == S_ALL) allFocus = Math.min(allFocus, Math.max(0, catalog.size() - 1));
         invalidate();
     }
@@ -399,11 +424,11 @@ public final class StageView extends View {
 
     private static boolean isPage(int screen) {
         return screen == S_BACKGROUND || screen == S_ROTATION || screen == S_LAYOUT || screen == S_TYPE
-                || screen == S_FOCUS || screen == S_TV || screen == S_INPUTS || screen == S_PS4 || screen == S_CLOCK || screen == S_GREETING || screen == S_CONNECTED
+                || screen == S_FOCUS || screen == S_INPUTS || screen == S_CLOCK || screen == S_GREETING || screen == S_CONNECTED
                 || screen == S_SLIDESHOW || screen == S_APPS || screen == S_APPEDIT || screen == S_SEARCH || screen == S_LANG || screen == S_STYLE
-                || screen == S_FOLDER || screen == S_FOLDERS || screen == S_FOLDEDIT || screen == S_UPDATE
-                || screen == S_SETTINGS || screen == S_GENERAL || screen == S_FX || screen == S_NET
-                || screen == S_ABOUT || screen == S_DISPLAY || screen == S_SOUNDS;
+                || screen == S_UPDATE || screen == S_SETTINGS || screen == S_GENERAL || screen == S_FX || screen == S_NET
+                || screen == S_ABOUT || screen == S_DISPLAY || screen == S_SOUNDS || screen == S_HOMEHUB || screen == S_LYRICS
+                || screen == S_LICENSES || screen == S_DIAG || screen == S_LYRLOOK;
     }
 
     private long dur(long ms) { return look.motion ? Math.round(ms * (look.animLevel == 0 ? .6 : look.animLevel == 2 ? 1.35 : 1.0)) : 0; }
@@ -470,7 +495,9 @@ public final class StageView extends View {
         loadingWall = wall.id;
         final Context context = getContext().getApplicationContext();
         host.work(() -> {
-            Scene loaded = Scene.load(context, wall, false);
+            Scene first = Scene.load(context, wall, false);
+            // A photo that is gone (or not readable yet) falls back to the standard picture.
+            final Scene loaded = first != null || wall.uri == null ? first : Scene.load(context, Walls.ALL[0], false);
             post(() -> {
                 if (loaded == null || !wall.id.equals(look.wallpaper)) return;
                 scene = loaded;
@@ -512,23 +539,32 @@ public final class StageView extends View {
                     invalidate();
                 });
             }
+            final Walls.Wall own = Walls.isOwn(look.wallpaper) ? Walls.get(look.wallpaper) : null;
+            Bitmap ownThumb = own == null ? null : Scene.thumb(context, own);
+            if (ownThumb != null) post(() -> {
+                thumbs.put(own.id, ownThumb);
+                invalidate();
+            });
         });
     }
 
     // ------------------------------------------------------------------ introduction
 
     /** Raise when the introduction changes and should be shown again. */
-    private static final int TOUR_VERSION = 1;
-    private static final int TOUR_STEPS = 14;
+    private static final int TOUR_VERSION = 2;
+    private static final int TOUR_STEPS = 15;
+    private static final int T_VIEW = 2, T_PHOTOS = 6, T_INPUTS = 7, T_NET = 8, T_SOUND = 9, T_ANIM = 10, T_POPUPS = 11,
+            T_LYRICS = 12, T_PANEL = 13;
     private static final int[] TOUR_TITLES = {R.string.tour_t0, R.string.tour_t1, R.string.tour_t2, R.string.tour_t3,
             R.string.tour_t4, R.string.tour_t5, R.string.tour_t6, R.string.tour_t7, R.string.tour_t8, R.string.tour_t9,
-            R.string.tour_t10, R.string.tour_t11, R.string.tour_t12, R.string.tour_t13};
+            R.string.tour_t10, R.string.tour_t11, R.string.tour_t14, R.string.tour_t12, R.string.tour_t13};
     private static final int[] TOUR_BODIES = {R.string.tour_b0, R.string.tour_b1, R.string.tour_b2, R.string.tour_b3,
             R.string.tour_b4, R.string.tour_b5, R.string.tour_b6, R.string.tour_b7, R.string.tour_b8, R.string.tour_b9,
-            R.string.tour_b10, R.string.tour_b11, R.string.tour_b12, R.string.tour_b13};
+            R.string.tour_b10, R.string.tour_b11, R.string.tour_b14, R.string.tour_b12, R.string.tour_b13};
 
     private void startTour(int step) {
         if (top() == S_TOUR || tourStep >= 0) return;
+        tourClassic = look.tourClassic();
         push(S_TOUR);
         goStep(Math.max(0, Math.min(TOUR_STEPS - 1, step)));
         if (look.sound) sfx.hop(look.soundVolume / 100f);
@@ -538,16 +574,19 @@ public final class StageView extends View {
         tourStep = Math.max(0, Math.min(TOUR_STEPS - 1, step));
         tourAt = SystemClock.uptimeMillis();
         tourBlipAt = 0;
-        tourFocus = Math.max(0, tourOptions(tourStep).size() - (tourStep == TOUR_STEPS - 1 ? 1 : 2));
+        tourFocus = -1;
         look.setTourStep(tourStep);
         invalidate();
     }
 
-    /** Ends the introduction (finished or skipped) and remembers it. */
+    /** Ends the introduction (finished or skipped) and remembers it; a chosen classic view starts now. */
     private void closeTour() {
+        boolean classic = tourClassic;
         look.setTourDone(TOUR_VERSION);
         look.setTourStep(-1);
+        look.setTourClassic(false);
         tourStep = -1;
+        tourClassic = false;
         if (top() == S_TOUR) stack.remove(stack.size() - 1);
         if (isPage(top())) refreshPage();
         if (top() == S_HOME) {
@@ -555,6 +594,7 @@ public final class StageView extends View {
             resumeRotation();
         }
         invalidate();
+        if (classic) host.openClassic();
     }
 
     private TourPainter.Option opt(String label, boolean on, Runnable action) {
@@ -575,11 +615,14 @@ public final class StageView extends View {
                     }));
                 }
                 break;
-            case 2:
-                list.add(opt(s(R.string.tour_new_view), true, null));
-                list.add(opt(s(R.string.st_classic), false, () -> {
-                    closeTour();
-                    host.openClassic();
+            case T_VIEW:
+                list.add(opt(s(R.string.tour_new_view), !tourClassic, () -> {
+                    tourClassic = false;
+                    look.setTourClassic(false);
+                }));
+                list.add(opt(s(R.string.st_classic), tourClassic, () -> {
+                    tourClassic = true;
+                    look.setTourClassic(true);
                 }));
                 break;
             case 3: {
@@ -594,38 +637,45 @@ public final class StageView extends View {
                 }));
                 break;
             }
-            case 4: {
-                int[] names = {R.string.st_accent_white, R.string.st_accent_gold, R.string.st_accent_coral,
-                        R.string.st_accent_mint, R.string.st_accent_sky, R.string.st_accent_lavender};
+            case 4:
                 for (int i = 0; i < Look.ACCENTS.size(); i++) {
                     final String value = Look.ACCENTS.get(i);
-                    list.add(opt(s(names[i]), value.equals(look.accent), () -> look.setAccent(value)));
+                    list.add(opt(s(accentName(value)), value.equals(look.accent), () -> look.setAccent(value)));
                 }
                 break;
-            }
             case 5:
                 list.add(opt(s(R.string.st_name_edit), false, host::editName));
                 list.add(opt(s(R.string.st_birthday), false, host::editBirthday));
                 break;
-            case 6:
+            case T_PHOTOS:
+                list.add(opt(s(R.string.tour_next_photo), false, () -> showWallpaper(nextWallId(look.wallpaper))));
                 list.add(opt(s(R.string.st_photos_pick), false, host::pickPhotos));
+                list.add(opt(s(R.string.tour_slideshow), false, this::startSaverDemo));
                 break;
-            case 8:
+            case T_INPUTS:
+                list.add(opt(s(R.string.tour_show), !Look.IN_NEVER.equals(look.inputsMode), () -> look.setInputsMode(Look.IN_ALWAYS)));
+                list.add(opt(s(R.string.tour_hide), Look.IN_NEVER.equals(look.inputsMode), () -> look.setInputsMode(Look.IN_NEVER)));
+                break;
+            case T_NET:
                 list.add(opt(s(R.string.st_on), look.netIcon, () -> look.setNetIcon(true)));
                 list.add(opt(s(R.string.st_greeting_off), !look.netIcon, () -> look.setNetIcon(false)));
                 break;
-            case 9:
+            case T_SOUND:
                 list.add(opt(s(R.string.st_on), look.sound, () -> look.setSound(true)));
                 list.add(opt(s(R.string.st_greeting_off), !look.sound, () -> look.setSound(false)));
-                list.add(opt(s(R.string.tour_theme), false, () -> {
-                    int next = (look.soundTheme + 1) % Sfx.THEMES;
-                    if (look.setSoundTheme(next)) {
-                        sfx.setTheme(next);
-                        sfx.pop(Math.max(.3f, look.soundVolume / 100f));
-                    }
+                list.add(opt(s(R.string.tour_theme, soundThemeName(look.soundTheme)), false, () -> {
+                    String[] names = new String[Sfx.THEMES];
+                    for (int i = 0; i < names.length; i++) names[i] = soundThemeName(i);
+                    host.choose(s(R.string.st_sound_theme), names, look.soundTheme, which -> {
+                        if (look.setSoundTheme(which)) {
+                            sfx.setTheme(which);
+                            sfx.pop(Math.max(.3f, look.soundVolume / 100f));
+                            invalidate();
+                        }
+                    });
                 }));
                 break;
-            case 10: {
+            case T_ANIM: {
                 int[] names = {R.string.st_anim_calm, R.string.st_anim_normal, R.string.st_anim_ultra};
                 for (int i = 0; i < 3; i++) {
                     final int level = i;
@@ -633,25 +683,49 @@ public final class StageView extends View {
                 }
                 break;
             }
-            case 11:
+            case T_POPUPS:
                 list.add(opt(s(R.string.st_on), look.popups, () -> look.setPopups(true)));
                 list.add(opt(s(R.string.st_greeting_off), !look.popups, () -> look.setPopups(false)));
+                list.add(opt(s(R.string.tour_key, keyName(look.popupKey)), false, () -> startCapture(CAP_POPUP)));
+                break;
+            case T_LYRICS:
+                list.add(opt(s(R.string.st_on), look.lyricsOn, () -> look.setLyricsOn(true)));
+                list.add(opt(s(R.string.st_greeting_off), !look.lyricsOn, () -> look.setLyricsOn(false)));
+                break;
+            case T_PANEL:
+                list.add(opt(s(R.string.tour_key, keyName(look.panelKey)), false, () -> startCapture(CAP_PANEL)));
                 break;
             default:
                 break;
         }
         if (step == TOUR_STEPS - 1) {
-            list.add(opt(s(R.string.tour_finish), false, this::closeTour));
+            TourPainter.Option done = opt(s(R.string.tour_finish), false, this::closeTour);
+            done.nav = true;
+            list.add(done);
         } else {
-            list.add(opt(s(R.string.tour_next), false, () -> goStep(tourStep + 1)));
-            list.add(opt(s(R.string.tour_skip), false, this::closeTour));
+            TourPainter.Option next = opt(s(R.string.tour_next), false, () -> goStep(tourStep + 1));
+            TourPainter.Option skip = opt(s(R.string.tour_skip), false, this::closeTour);
+            next.nav = true;
+            skip.nav = true;
+            list.add(next);
+            list.add(skip);
         }
         return list;
     }
 
+    private static int firstNav(List<TourPainter.Option> options) {
+        for (int i = 0; i < options.size(); i++) if (options.get(i).nav) return i;
+        return 0;
+    }
+
     private void drawTour(Canvas c, long now) {
         if (tourStep < 0) return;
+        ensureBackdrop();
+        sheet.background(c, look, scene);
+        c.drawColor(0x66000000);
         List<TourPainter.Option> options = tourOptions(tourStep);
+        tourPainter.layout(look, options);
+        if (tourFocus < 0 || tourFocus >= options.size()) tourFocus = firstNav(options);
         String title = s(TOUR_TITLES[tourStep]), body = s(TOUR_BODIES[tourStep]);
         int total = title.length() + body.length();
         long since = now - tourAt;
@@ -660,26 +734,176 @@ public final class StageView extends View {
             if (look.sound && shown % 3 == 0 && shown < total) sfx.blip(look.soundVolume / 100f, shown / 3);
             tourBlipAt = shown;
         }
-        tourPainter.draw(c, look, now, since, title, body, shown, shown < total, options,
-                Math.min(tourFocus, options.size() - 1), tourStep, TOUR_STEPS);
+        // The real Home, small, on the right: it follows every choice at once.
+        HomePainter.Frame frame = homeFrame(HomePainter.Z_NONE, scene, backdrop, now);
+        if (tourStep == T_INPUTS || tourStep == T_NET) {
+            int want = tourStep == T_INPUTS ? HomePainter.UTIL_INPUTS : HomePainter.UTIL_NET;
+            for (int i = 0; i < frame.utilKinds.length; i++) {
+                if (frame.utilKinds[i] == want) {
+                    frame.zone = HomePainter.Z_UTIL;
+                    frame.util = i;
+                }
+            }
+        }
+        if (tourStep == T_LYRICS && look.lyricsOn) {
+            frame.lyricTitle = look.lyricsTitle ? "\u266a " + s(R.string.tour_sample_title) : null;
+            frame.lyricPrev = s(R.string.tour_sample_prev);
+            frame.lyricCur = s(R.string.tour_sample_cur);
+            frame.lyricNext = s(R.string.tour_sample_next);
+        }
+        final long tourNow = now;
+        android.text.TextPaint caption = gfx.font(type.home(look.font, Type.PRIMARY), 24, 0f, 0xB3F6F1E7);
+        c.drawText(s(R.string.tour_preview), 960, gfx.baseline(caption, 238, 32), caption);
+        sheet.preview(c, SheetPainter.Ink.of(look), frame, 960, 287, 900f / 1920f, canvas -> tourOverlay(canvas, tourNow));
+        tourPainter.draw(c, look, now, since, title, body, shown, shown < total, options, tourFocus, tourStep, TOUR_STEPS);
         postInvalidateOnAnimation();
+    }
+
+    /** Things drawn on top of the small Home: the classic sketch, the panel, a device card. */
+    private void tourOverlay(Canvas c, long now) {
+        long since = now - tourAt;
+        if (tourStep == T_VIEW && tourClassic) {
+            drawClassicSketch(c);
+        } else if (tourStep == T_ANIM) {
+            int level = look.motion ? look.animLevel : 0;
+            float duration = level == 0 ? 180f : level == 2 ? 420f : 300f;
+            long phase = (now - tourAt) % 3600;
+            boolean closing = phase >= 2800;
+            float t = closing ? 1f - (phase - 2800) / 300f : Math.min(1f, phase / duration);
+            drawPanelAt(c, closing ? 99999 : phase, level, Math.max(0f, t), easeFor(level, t));
+        } else if (tourStep == T_PANEL) {
+            int level = look.motion ? look.animLevel : 0;
+            float duration = level == 0 ? 180f : level == 2 ? 420f : 300f;
+            float t = Math.min(1f, since / duration);
+            drawPanelAt(c, since, level, t, easeFor(level, t));
+        } else if (tourStep == T_POPUPS && look.popups) {
+            drawCard(c, "usb", s(R.string.st_pop_usb), s(R.string.st_pop_hint_key, keyName(look.popupKey)), 1f, 1920 - 40 - 600, 36);
+        }
+    }
+
+    private static float easeFor(int level, float t) {
+        return level == 2 ? easeOutBack(t) : 1f - (1f - t) * (1f - t) * (1f - t);
+    }
+
+    private void drawPanelAt(Canvas c, long since, int level, float shade, float ease) {
+        List<PanelPainter.Tile> tiles = panelTiles();
+        PanelPainter.layout(tiles);
+        panelPainter.draw(c, look, tiles, -1, 1920f - PanelPainter.W * ease, Math.min(1f, shade * 1.2f), since, level, clock, date, -1, 1f);
+    }
+
+    /** A rough sketch of the classic view, so the choice is not made blind. */
+    private void drawClassicSketch(Canvas c) {
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        c.drawColor(0xFF15120F);
+        android.text.TextPaint title = gfx.font(type.home(look.font, Type.CLOCK), 64, 0f, 0xFFF1E7D3);
+        c.drawText(s(R.string.menu_title), 120, gfx.baseline(title, 70, 84), title);
+        c.drawText(clock, 1920 - 120 - title.measureText(clock), gfx.baseline(title, 70, 84), title);
+        for (int row = 0; row < 3; row++) {
+            float y = 250 + row * 270;
+            paint.setColor(0x66F1E7D3);
+            c.drawRoundRect(120, y, 120 + 280, y + 22, 11, 11, paint);
+            for (int i = 0; i < 6; i++) {
+                float x = 120 + i * 270;
+                paint.setColor(row == 0 && i == 0 ? 0xFFD9A441 : 0x33F1E7D3);
+                c.drawRoundRect(x - (row == 0 && i == 0 ? 6 : 0), y + 50 - (row == 0 && i == 0 ? 6 : 0),
+                        x + 246 + (row == 0 && i == 0 ? 6 : 0), y + 50 + 156 + (row == 0 && i == 0 ? 6 : 0), 22, 22, paint);
+                paint.setColor(0xFF15120F);
+                c.drawRoundRect(x + 4, y + 54, x + 242, y + 202, 18, 18, paint);
+                paint.setColor(0x24F1E7D3);
+                c.drawRoundRect(x + 4, y + 54, x + 242, y + 202, 18, 18, paint);
+            }
+        }
     }
 
     private void tourKey(int key) {
         if (tourStep < 0) return;
         List<TourPainter.Option> options = tourOptions(tourStep);
-        tourFocus = Math.max(0, Math.min(tourFocus, options.size() - 1));
+        tourPainter.layout(look, options);
+        if (tourFocus < 0 || tourFocus >= options.size()) tourFocus = firstNav(options);
         if (key == KeyEvent.KEYCODE_DPAD_CENTER) {
             TourPainter.Option option = options.get(tourFocus);
             if (look.sound) sfx.pop(look.soundVolume / 100f);
             if (option.action != null) option.action.run();
             invalidate();
-        } else if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_UP) {
-            if (tourFocus > 0) tourFocus--;
+            return;
+        }
+        TourPainter.Option cur = options.get(tourFocus);
+        int best = -1;
+        float bestScore = Float.MAX_VALUE;
+        for (int i = 0; i < options.size(); i++) {
+            if (i == tourFocus) continue;
+            TourPainter.Option o = options.get(i);
+            float dx = o.x - cur.x, dy = o.y - cur.y, score;
+            boolean fits;
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN) { fits = dy > 20; score = dy + Math.abs(dx) * 1.2f; }
+            else if (key == KeyEvent.KEYCODE_DPAD_UP) { fits = dy < -20; score = -dy + Math.abs(dx) * 1.2f; }
+            else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) { fits = Math.abs(dy) < 20 && dx > 0; score = dx; }
+            else if (key == KeyEvent.KEYCODE_DPAD_LEFT) { fits = Math.abs(dy) < 20 && dx < 0; score = -dx; }
+            else { fits = false; score = 0; }
+            if (fits && score < bestScore) { bestScore = score; best = i; }
+        }
+        if (best < 0 && key == KeyEvent.KEYCODE_DPAD_RIGHT && tourFocus < options.size() - 1) best = tourFocus + 1;
+        if (best < 0 && key == KeyEvent.KEYCODE_DPAD_LEFT && tourFocus > 0) best = tourFocus - 1;
+        if (best >= 0) {
+            tourFocus = best;
             invalidate();
-        } else if (key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_DPAD_DOWN) {
-            if (tourFocus < options.size() - 1) tourFocus++;
-            invalidate();
+        }
+    }
+
+    // ------------------------------------------------------------------ keys chosen by the person
+
+    private void startCapture(int mode) {
+        capture = mode;
+        captureWarn = false;
+        invalidate();
+    }
+
+    /** Keys the person cannot give away: they move, confirm or leave, or the TV handles them itself. */
+    private static boolean assignable(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_BUTTON_B:
+            case KeyEvent.KEYCODE_ESCAPE: case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_HOME:
+            case KeyEvent.KEYCODE_VOLUME_UP: case KeyEvent.KEYCODE_VOLUME_DOWN: case KeyEvent.KEYCODE_VOLUME_MUTE:
+            case KeyEvent.KEYCODE_POWER: case KeyEvent.KEYCODE_TV_POWER: case KeyEvent.KEYCODE_TV_INPUT:
+            case KeyEvent.KEYCODE_UNKNOWN:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    private void captureKey(KeyEvent event) {
+        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0) return;
+        int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_BACK) {
+            capture = CAP_NONE;
+            swallowKey = code;
+        } else if (!assignable(code)) {
+            captureWarn = true;
+        } else {
+            boolean saved = capture == CAP_POPUP ? look.setPopupKey(code) : look.setPanelKey(code);
+            capture = CAP_NONE;
+            swallowKey = code;
+            host.toast(saved ? s(R.string.st_key_saved, keyName(code)) : s(R.string.st_save_failed));
+            refreshPage();
+        }
+        invalidate();
+    }
+
+    private void drawCapture(Canvas c, long now) {
+        c.drawColor(0xB8000000);
+        float w = 940, h = 320, x = (1920 - w) / 2, y = (1080 - h) / 2;
+        gfx.round(c, x, y, w, h, 40, 0xF21B1D24);
+        gfx.hairline(c, x, y, w, h, 40, 0x30FFFFFF);
+        android.text.TextPaint tp = gfx.font(type.home(look.font, Type.PRIMARY), 46, 0f, 0xFFF6F1E7);
+        c.drawText(gfx.ellipsize(s(R.string.st_key_press), w - 96), x + 48, gfx.baseline(tp, y + 52, 62), tp);
+        android.text.TextPaint sp = gfx.font(type.home(look.font, Type.PRIMARY), 28, 0f, 0xB3F6F1E7);
+        c.drawText(gfx.ellipsize(s(R.string.st_key_cancel), w - 96), x + 48, gfx.baseline(sp, y + 140, 40), sp);
+        if (captureWarn) {
+            android.text.TextPaint wp = gfx.font(type.home(look.font, Type.PRIMARY), 28, 0f, 0xFFFF9A7A);
+            c.drawText(gfx.ellipsize(s(R.string.st_key_bad), w - 96), x + 48, gfx.baseline(wp, y + 212, 40), wp);
         }
     }
 
@@ -714,17 +938,25 @@ public final class StageView extends View {
         float easeIn = 1f - (1f - in) * (1f - in) * (1f - in);
         float out = age > POPUP_MS ? Math.min(1f, (age - POPUP_MS) / 350f) : 0f;
         float alpha = easeIn * (1f - out);
-        float w = 600, h = 124, x = 1920 - 40 - w, y = 36 - (1f - easeIn) * 150f;
+        int save = c.save();
+        c.scale(getWidth() / 1920f, getHeight() / 1080f);
+        drawCard(c, popupGlyph, popupTitle, popupSub, alpha, 1920 - 40 - 600, 36 - (1f - easeIn) * 150f);
+        c.restoreToCount(save);
+        postInvalidateOnAnimation();
+    }
+
+    /** The device card in the top right corner (also used for the sample in the introduction). */
+    private void drawCard(Canvas c, String glyph, String title, String sub, float alpha, float x, float y) {
+        float w = 600, h = 124;
         int save = c.save();
         gfx.round(c, x, y, w, h, 30, Color2.fade(0xFF1A1C22, .94f * alpha));
         gfx.hairline(c, x, y, w, h, 30, Color2.fade(0x38FFFFFF, alpha));
-        marks.glyph(c, popupGlyph, x + 30, y + 30, 64, Color2.fade(look.accentOn() ? look.accentColor(false) : 0xFFF6F1E7, alpha));
+        marks.glyph(c, glyph, x + 30, y + 30, 64, Color2.fade(look.accentOn() ? look.accentColor(false) : 0xFFF6F1E7, alpha));
         android.text.TextPaint tp = gfx.font(type.home(look.font, Type.PRIMARY), 30, 0f, Color2.fade(0xFFF6F1E7, alpha));
-        c.drawText(gfx.ellipsize(popupTitle, w - 150), x + 118, gfx.baseline(tp, y + 24, 40), tp);
+        c.drawText(gfx.ellipsize(title, w - 150), x + 118, gfx.baseline(tp, y + 24, 40), tp);
         android.text.TextPaint sp = gfx.font(type.home(look.font, Type.PRIMARY), 22, 0f, Color2.fade(0xFFF6F1E7, .72f * alpha));
-        c.drawText(gfx.ellipsize(popupSub, w - 150), x + 118, gfx.baseline(sp, y + 70, 30), sp);
+        c.drawText(gfx.ellipsize(sub, w - 150), x + 118, gfx.baseline(sp, y + 70, 30), sp);
         c.restoreToCount(save);
-        postInvalidateOnAnimation();
     }
 
     // ------------------------------------------------------------------ quick panel and network
@@ -793,24 +1025,42 @@ public final class StageView extends View {
         tiles.add(tile("sound", s(R.string.st_sound), onOff(look.sound), look.sound, () -> look.setSound(!look.sound)));
         final boolean saver = look.saverMinutes > 0;
         tiles.add(tile("tv", s(R.string.st_saver_short),
-                saver ? s(R.string.st_minutes_long, look.saverMinutes) : s(R.string.st_greeting_off), saver, () -> {
-                    look.setSaverMinutes(saver ? 0 : 10);
-                    scheduleSaverCheck();
-                }));
-        tiles.add(tile("globe", s(R.string.st_language), languageName(look.language), false, () -> {
-            int next = (Look.LANGUAGES.indexOf(look.language) + 1) % Look.LANGUAGES.size();
-            if (look.setLanguage(Look.LANGUAGES.get(next))) host.languageChanged();
-        }));
+                saver ? s(R.string.st_minutes_long, look.saverMinutes) : s(R.string.st_greeting_off), saver, this::chooseSaver));
+        tiles.add(tile("globe", s(R.string.st_language), languageName(look.language), false, this::chooseLanguage));
         tiles.add(tile("apps", s(R.string.st_view), s(R.string.st_view_value), false, host::openClassic));
         String weather = host.weatherText();
         PanelPainter.Tile weatherTile = tile("cloud", weather.isEmpty() ? s(R.string.st_weather) : weather,
-                s(R.string.st_weather_place), false, host::refreshWeather);
+                look.weatherCity.isEmpty() ? s(R.string.st_weather_auto_city) : look.weatherCity, false, host::refreshWeatherNow);
         weatherTile.wide = true;
         tiles.add(weatherTile);
         PanelPainter.Tile bar = tile("settings", s(R.string.st_settings), "", false, () -> push(S_SETTINGS));
         bar.bar = true;
         tiles.add(bar);
         return tiles;
+    }
+
+    /** A list of the screensaver times; it keeps the last time when it is switched off and on again. */
+    private void chooseSaver() {
+        final int[] values = Look.SAVER_CHOICES;
+        String[] names = new String[values.length];
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) {
+            names[i] = values[i] == 0 ? s(R.string.st_greeting_off) : s(R.string.st_minutes_long, values[i]);
+            if (values[i] == (look.saverMinutes > 0 ? look.saverMinutes : look.saverLast())) checked = i;
+        }
+        host.choose(s(R.string.st_saver_short), names, checked, which -> {
+            look.setSaverMinutes(values[which]);
+            scheduleSaverCheck();
+            refreshPage();
+        });
+    }
+
+    private void chooseLanguage() {
+        String[] names = new String[Look.LANGUAGES.size()];
+        for (int i = 0; i < names.length; i++) names[i] = languageName(Look.LANGUAGES.get(i));
+        host.choose(s(R.string.st_language), names, Look.LANGUAGES.indexOf(look.language), which -> {
+            if (look.setLanguage(Look.LANGUAGES.get(which))) host.languageChanged();
+        });
     }
 
     private static float easeOutBack(float t) {
@@ -899,6 +1149,14 @@ public final class StageView extends View {
         if (look.set("wallpaper", id)) loadScene(id, null);
     }
 
+    /** One chosen photo becomes the background for good: the change stays on "fixed". */
+    public void useOwnPhoto(String id) {
+        look.set("rotation", Look.ROT_FIXED);
+        restartRotation();
+        showWallpaper(id);
+        refreshPage();
+    }
+
     /** Called after the photo list was read. */
     public void photosChanged() {
         if (isPage(top())) refreshPage();
@@ -941,6 +1199,7 @@ public final class StageView extends View {
 
     private void stopSaver() {
         saverOn = false;
+        saverDemo = false;
         saverToken++;
         removeCallbacks(saverTick);
         saverCur = null;
@@ -951,9 +1210,20 @@ public final class StageView extends View {
         invalidate();
     }
 
+    /** A short sample of the slideshow for the introduction: a few pictures, then back. */
+    private void startSaverDemo() {
+        saverDemo = true;
+        saverDemoLeft = 4;
+        startSaver();
+    }
+
     private void saverAdvance() {
         removeCallbacks(saverTick);
         if (!saverOn) return;
+        if (saverDemo && saverDemoLeft-- <= 0) {
+            stopSaver();
+            return;
+        }
         final int token = ++saverToken;
         final String id = nextWallId(saverId == null ? look.wallpaper : saverId);
         saverId = id;
@@ -975,7 +1245,7 @@ public final class StageView extends View {
                         saverNextStart = shown;
                     }
                 }
-                postDelayed(saverTick, SAVER_SLIDE_MS);
+                postDelayed(saverTick, saverDemo ? 2800 : SAVER_SLIDE_MS);
                 invalidate();
             });
         });
@@ -1086,11 +1356,12 @@ public final class StageView extends View {
         int screen = top();
         if (saverOn) {
             drawSaver(canvas, now);
-        } else if (screen == S_HOME || screen == S_PANEL || screen == S_TOUR) {
+        } else if (screen == S_TOUR) {
+            drawTour(canvas, now);
+        } else if (screen == S_HOME || screen == S_PANEL) {
             ensureBackdrop();
             homePainter.draw(canvas, homeFrame(screen == S_HOME ? homeZone : HomePainter.Z_NONE, scene, backdrop, now));
             if (screen == S_PANEL) drawPanel(canvas, now);
-            if (screen == S_TOUR) drawTour(canvas, now);
         } else {
             float enter = look.motion ? Math.min(1f, (now - pageAt) / Math.max(1f, dur(240))) : 1f;
             if (enter < 1f) {
@@ -1104,8 +1375,11 @@ public final class StageView extends View {
                 drawSheet(canvas, screen, now);
             }
         }
+        if (capture != CAP_NONE) drawCapture(canvas, now);
         canvas.restoreToCount(save);
         drawPopup(canvas, now);
+        // The line being sung changes with the music: redraw four times a second while it shows.
+        if (song != null && song.hasLines() && look.lyricsOn && !saverOn && (screen == S_HOME || screen == S_PANEL)) postInvalidateDelayed(250);
         if (dockOff.running(now) || plate.running(now) || plateRow.running(now) || listOff.running(now) || lens.running(now)
                 || allFirst.running(now) || wallFirst.running(now) || edRightFirst.running(now) || fadeFrom != null) {
             postInvalidateOnAnimation();
@@ -1150,6 +1424,15 @@ public final class StageView extends View {
         }
         f.emptyText = s(R.string.st_home_empty);
         f.netGlyph = netGlyph();
+        if (look.lyricsOn && song != null) {
+            if (look.lyricsTitle) f.lyricTitle = "\u266a " + song.title + (song.artist.isEmpty() ? "" : " \u2013 " + song.artist);
+            if (song.hasLines()) {
+                int i = song.index();
+                f.lyricCur = i < 0 ? "\u266a" : song.line(i).isEmpty() ? "\u266a" : song.line(i);
+                f.lyricPrev = song.line(i - 1);
+                f.lyricNext = song.line(i + 1);
+            }
+        }
         return f;
     }
 
@@ -1186,7 +1469,7 @@ public final class StageView extends View {
         int n = Walls.ALL.length;
         String[] names = new String[n], ids = new String[n];
         for (int i = 0; i < n; i++) { names[i] = s(Walls.ALL[i].name); ids[i] = Walls.ALL[i].id; }
-        int applied = Walls.indexOf(look.wallpaper);
+        int applied = Walls.isOwn(look.wallpaper) ? -1 : Walls.indexOf(look.wallpaper);
         Walls.Wall shown = Walls.ALL[wallFocus];
         String state;
         boolean candidateReady = candidate != null && candidate.wall.id.equals(shown.id);
@@ -1216,20 +1499,29 @@ public final class StageView extends View {
 
     // ------------------------------------------------------------------ settings model
 
-    private String[] groupNames() {
-        return new String[]{s(R.string.st_background), s(R.string.st_layout), s(R.string.st_typography),
-                s(R.string.st_focus), s(R.string.st_group_apps), s(R.string.st_group_tv)};
+    private String inputName(String id, String systemLabel) {
+        HomeItem item = byKey.get(Look.INPUT_PREFIX + id);
+        return item != null && item.label != null && !item.label.isEmpty() ? item.label : systemLabel;
     }
 
-    private String[] groupValues() {
-        String bg = look.photo() ? s(Walls.get(look.wallpaper).name)
-                : Look.BG_LIGHT.equals(look.bg) ? s(R.string.st_bg_light) : s(R.string.st_bg_dark);
-        String layout = (look.dock() ? s(R.string.st_layout_dock) : s(R.string.st_layout_list)) + ", " + showName(look.apps);
-        String focus = look.glass() ? s(R.string.st_focus_glass) + (look.materialApplies() ? ", " + materialName(look.material) : "")
-                : s(R.string.st_focus_type);
-        int n = homeItems.size();
-        String apps = getResources().getQuantityString(R.plurals.st_apps_count, n, n);
-        return new String[]{bg, layout, fontName(look.font), focus, apps, s(R.string.st_tv_value)};
+    /** Short name of a remote key for the settings and the hint card. */
+    String keyName(int code) {
+        switch (code) {
+            case 0: return s(R.string.st_key_none);
+            case KeyEvent.KEYCODE_PROG_RED: return s(R.string.st_key_red);
+            case KeyEvent.KEYCODE_PROG_GREEN: return s(R.string.st_key_green);
+            case KeyEvent.KEYCODE_PROG_YELLOW: return s(R.string.st_key_yellow);
+            case KeyEvent.KEYCODE_PROG_BLUE: return s(R.string.st_key_blue);
+            case KeyEvent.KEYCODE_MENU: return s(R.string.st_key_menu);
+            case KeyEvent.KEYCODE_INFO: return "Info";
+            case KeyEvent.KEYCODE_GUIDE: return "Guide";
+            case KeyEvent.KEYCODE_CHANNEL_UP: return s(R.string.st_key_ch_up);
+            case KeyEvent.KEYCODE_CHANNEL_DOWN: return s(R.string.st_key_ch_down);
+            default:
+                if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) return String.valueOf(code - KeyEvent.KEYCODE_0);
+                String raw = KeyEvent.keyCodeToString(code);
+                return raw.startsWith("KEYCODE_") ? raw.substring(8) : raw;
+        }
     }
 
     private String showName(String v) {
@@ -1250,7 +1542,7 @@ public final class StageView extends View {
     }
 
     /** A section with the two choices On and Off. */
-    private void toggleSection(Page p, String label, boolean value, java.util.function.Predicate<Boolean> setter) {
+    private Page.Section toggleSection(Page p, String label, boolean value, java.util.function.Predicate<Boolean> setter) {
         Page.Section sec = p.section(label, true);
         Page.Opt on = sec.add(new Page.Opt(s(R.string.st_on), () -> {
             if (setter.test(true)) refreshPage(); else host.toast(s(R.string.st_save_failed));
@@ -1260,6 +1552,24 @@ public final class StageView extends View {
             if (setter.test(false)) refreshPage(); else host.toast(s(R.string.st_save_failed));
         }));
         off.checked = !value;
+        return sec;
+    }
+
+    private Page.Opt link(Page.Section sec, String label, int target) {
+        Page.Opt o = sec.add(new Page.Opt(label, () -> push(target)));
+        o.forward = true;
+        return o;
+    }
+
+    /** A page the full width: settings lists without a preview. */
+    private Page wide(int screen, String back, String title) {
+        Page p = new Page(screen, back, title, false);
+        p.width = 1400;
+        p.top = 212;
+        p.rowHeight = 66;
+        p.descHeight = 96;
+        p.sectionGap = 24;
+        return p;
     }
 
     private void updateNight() {
@@ -1272,6 +1582,12 @@ public final class StageView extends View {
                 R.string.st_snd_kalimba, R.string.st_snd_musicbox, R.string.st_snd_bowl, R.string.st_snd_bird, R.string.st_snd_piano,
                 R.string.st_snd_drop, R.string.st_snd_cloud};
         return s(names[Math.max(0, Math.min(names.length - 1, theme))]);
+    }
+
+    private static int accentName(String value) {
+        int[] names = {R.string.st_accent_white, R.string.st_accent_gold, R.string.st_accent_coral,
+                R.string.st_accent_mint, R.string.st_accent_sky, R.string.st_accent_lavender};
+        return names[Math.max(0, Look.ACCENTS.indexOf(value))];
     }
 
     private String languageName(String code) {
@@ -1314,6 +1630,9 @@ public final class StageView extends View {
                 Page.Opt show = rot.add(new Page.Opt(s(R.string.st_slideshow), () -> push(S_SLIDESHOW)));
                 show.forward = true;
                 show.alignWithSwatch = true;
+                Page.Opt own = p.section(null, false).add(new Page.Opt(s(R.string.st_own_bg), host::pickWallpaperPhoto));
+                own.description = s(R.string.st_own_bg_desc);
+                own.forward = true;
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
@@ -1393,111 +1712,72 @@ public final class StageView extends View {
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
-            case S_TV: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_group_tv), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 64;
-                p.sectionGap = 24;
-                Page.Section tv = p.section(s(R.string.st_tv_section), false);
-                tv.add(new Page.Opt(s(R.string.st_tv_settings), host::openTvSettings));
-                Page.Opt inputs = tv.add(new Page.Opt(s(R.string.st_inputs), () -> push(S_INPUTS)));
-                inputs.forward = true;
-                Page.Section luma = p.section(s(R.string.st_luma_section), false);
-                Page.Opt lang = luma.add(new Page.Opt(s(R.string.st_language) + ": " + languageName(look.language), () -> push(S_LANG)));
-                lang.forward = true;
-                luma.add(new Page.Opt(s(R.string.st_classic), host::openClassic));
-                Page.Opt clockOpt = luma.add(new Page.Opt(s(R.string.st_clock), () -> push(S_CLOCK)));
-                clockOpt.forward = true;
-                String greetValue = !look.greetingOn() ? s(R.string.st_greeting_off)
-                        : look.userName().isEmpty() ? s(R.string.st_name_none) : look.userName();
-                Page.Opt greetOpt = luma.add(new Page.Opt(s(R.string.st_greeting) + ": " + greetValue, () -> push(S_GREETING)));
-                greetOpt.forward = true;
-                Page.Opt customize = luma.add(new Page.Opt(s(R.string.st_customize), () -> push(S_APPS)));
-                customize.forward = true;
-                Page.Opt style = luma.add(new Page.Opt(s(R.string.st_style), () -> push(S_STYLE)));
-                style.forward = true;
-                Page.Opt upd = luma.add(new Page.Opt(s(R.string.st_update_title), () -> push(S_UPDATE)));
-                upd.forward = true;
-                p.footnote = s(R.string.st_credits);
-                p.hint = s(R.string.st_hint_select);
-                break;
-            }
             case S_SETTINGS: {
-                p = new Page(screen, s(R.string.menu_title), s(R.string.st_settings), false);
-                p.width = 1056;
-                p.top = 204;
-                p.rowHeight = 64;
+                p = wide(screen, s(R.string.menu_title), s(R.string.st_settings));
+                p.rowHeight = 68;
                 Page.Section sec = p.section(null, false);
                 int[] titles = {R.string.st_cat_general, R.string.st_cat_display, R.string.st_cat_background,
-                        R.string.st_cat_home, R.string.st_cat_apps, R.string.st_cat_devices, R.string.st_cat_network,
-                        R.string.st_cat_fx, R.string.st_language, R.string.st_update_title, R.string.st_cat_about};
-                int[] targets = {S_GENERAL, S_DISPLAY, S_BACKGROUND, S_EDITOR, S_APPS, S_INPUTS, S_NET, S_FX, S_LANG, S_UPDATE, S_ABOUT};
-                for (int i = 0; i < titles.length; i++) {
-                    final int target = targets[i];
-                    Page.Opt o = sec.add(new Page.Opt(s(titles[i]), () -> push(target)));
-                    o.forward = true;
-                }
+                        R.string.st_cat_home, R.string.st_cat_lyrics, R.string.st_cat_devices, R.string.st_cat_network,
+                        R.string.st_cat_fx, R.string.st_update_title, R.string.st_cat_about};
+                int[] targets = {S_GENERAL, S_DISPLAY, S_BACKGROUND, S_HOMEHUB, S_LYRICS, S_INPUTS, S_NET, S_FX, S_UPDATE, S_ABOUT};
+                for (int i = 0; i < titles.length; i++) link(sec, s(titles[i]), targets[i]);
                 p.hint = s(R.string.st_hint_open);
                 break;
             }
             case S_GENERAL: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_cat_general), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
-                p.descHeight = 100;
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_general));
                 Page.Section sec = p.section(null, false);
-                Page.Opt lang = sec.add(new Page.Opt(s(R.string.st_language), () -> push(S_LANG)));
-                lang.description = languageName(look.language);
-                lang.forward = true;
-                Page.Opt clockRow = sec.add(new Page.Opt(s(R.string.st_clock), () -> push(S_CLOCK)));
-                clockRow.forward = true;
-                Page.Opt greet = sec.add(new Page.Opt(s(R.string.st_greeting), () -> push(S_GREETING)));
-                greet.description = !look.greetingOn() ? s(R.string.st_greeting_off)
+                link(sec, s(R.string.st_language), S_LANG).description = languageName(look.language);
+                link(sec, s(R.string.st_clock), S_CLOCK);
+                link(sec, s(R.string.st_greeting), S_GREETING).description = !look.greetingOn() ? s(R.string.st_greeting_off)
                         : look.userName().isEmpty() ? s(R.string.st_name_none) : look.userName();
-                greet.forward = true;
                 sec.add(new Page.Opt(s(R.string.st_classic), host::openClassic));
                 sec.add(new Page.Opt(s(R.string.st_tv_settings), host::openTvSettings));
+                Page.Opt key = sec.add(new Page.Opt(s(R.string.st_panel_key), () -> startCapture(CAP_PANEL)));
+                key.description = look.panelKey == 0 ? s(R.string.st_key_menu_only) : s(R.string.st_key_current, keyName(look.panelKey));
+                key.forward = true;
+                if (look.panelKey != 0) {
+                    sec.add(new Page.Opt(s(R.string.st_key_reset), () -> {
+                        if (look.setPanelKey(0)) refreshPage(); else host.toast(s(R.string.st_save_failed));
+                    }));
+                }
                 Page.Opt again = sec.add(new Page.Opt(s(R.string.st_tour_again), () -> {
                     look.setTourDone(0);
                     startTour(0);
                 }));
                 again.forward = true;
-                p.sectionGap = 24;
-                toggleSection(p, s(R.string.st_inputs_auto), look.autoInputs, v -> look.setAutoInputs(v));
                 p.hint = s(R.string.st_hint_select);
                 break;
             }
             case S_DISPLAY: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_cat_display), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_display));
                 Page.Section sec = p.section(null, false);
-                int[] titles = {R.string.st_style, R.string.st_layout, R.string.st_typography, R.string.st_focus};
-                int[] targets = {S_STYLE, S_LAYOUT, S_TYPE, S_FOCUS};
-                for (int i = 0; i < titles.length; i++) {
-                    final int target = targets[i];
-                    Page.Opt o = sec.add(new Page.Opt(s(titles[i]), () -> push(target)));
-                    o.forward = true;
-                }
-                p.sectionGap = 24;
-                toggleSection(p, s(R.string.st_color_icons), look.colorIcons, v -> look.setColorIcons(v));
-                toggleSection(p, s(R.string.st_two_rows), look.twoRows, v -> {
-                    boolean saved = look.setTwoRows(v);
-                    syncHomeScroll(false);
-                    return saved;
-                });
+                boolean clear = look.glassUi && look.iconGlass;
+                link(sec, s(R.string.st_style), S_STYLE).description = (clear ? s(R.string.st_clear) : s(R.string.tour_color))
+                        + " \u00b7 " + s(accentName(look.accent));
+                link(sec, s(R.string.st_layout), S_LAYOUT).description = (look.dock() ? s(R.string.st_layout_dock) : s(R.string.st_layout_list))
+                        + " \u00b7 " + showName(look.apps);
+                link(sec, s(R.string.st_typography), S_TYPE).description = fontName(look.font);
+                link(sec, s(R.string.st_focus), S_FOCUS).description = look.glass() ? s(R.string.st_focus_glass) : s(R.string.st_focus_type);
                 p.hint = s(R.string.st_hint_open);
                 break;
             }
+            case S_HOMEHUB: {
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_home));
+                Page.Section sec = p.section(null, false);
+                int n = homeItems.size();
+                link(sec, s(R.string.st_sort_home), S_EDITOR).description = getResources().getQuantityString(R.plurals.st_apps_count, n, n);
+                link(sec, s(R.string.st_names_icons), S_APPS);
+                toggleSection(p, s(R.string.st_recent_first), look.recentFirst, v -> {
+                    boolean saved = look.setRecentFirst(v);
+                    rebuildHome();
+                    return saved;
+                });
+                p.hint = s(R.string.st_hint_select);
+                break;
+            }
             case S_FX: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_cat_fx), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
-                p.sectionGap = 24;
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_fx));
                 Page.Section an = p.section(s(R.string.st_anim_level), true);
                 int[] levelNames = {R.string.st_anim_calm, R.string.st_anim_normal, R.string.st_anim_ultra};
                 for (int i = 0; i < 3; i++) {
@@ -1508,9 +1788,7 @@ public final class StageView extends View {
                     o.checked = look.animLevel == i;
                 }
                 toggleSection(p, s(R.string.st_sound), look.sound, v -> look.setSound(v));
-                Page.Opt theme = p.section(null, false).add(new Page.Opt(s(R.string.st_sound_theme) + ": " + soundThemeName(look.soundTheme),
-                        () -> push(S_SOUNDS)));
-                theme.forward = true;
+                link(p.section(null, false), s(R.string.st_sound_theme) + ": " + soundThemeName(look.soundTheme), S_SOUNDS);
                 Page.Section vol = p.section(s(R.string.st_volume), true);
                 int[] volumes = {25, 50, 75, 100};
                 for (int percent : volumes) {
@@ -1525,14 +1803,12 @@ public final class StageView extends View {
                     }));
                     o.checked = look.soundVolume == percent;
                 }
-                toggleSection(p, s(R.string.st_popups), look.popups, v -> look.setPopups(v));
+                toggleSection(p, s(R.string.st_navsound), look.navSound, v -> look.setNavSound(v));
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
             case S_SOUNDS: {
-                p = new Page(screen, s(R.string.st_cat_fx), s(R.string.st_sound_theme), false);
-                p.width = 1056;
-                p.top = 212;
+                p = wide(screen, s(R.string.st_cat_fx), s(R.string.st_sound_theme));
                 p.rowHeight = 76;
                 p.sectionGap = 16;
                 for (int row = 0; row < 3; row++) {
@@ -1551,123 +1827,126 @@ public final class StageView extends View {
                         o.checked = look.soundTheme == i;
                     }
                 }
-                toggleSection(p, s(R.string.st_navsound), look.navSound, v -> look.setNavSound(v));
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
             case S_NET: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_cat_network), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
-                p.descHeight = 100;
-                p.sectionGap = 24;
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_network));
                 toggleSection(p, s(R.string.st_net_icon), look.netIcon, v -> look.setNetIcon(v));
                 Page.Section sec = p.section(null, false);
                 Page.Opt status = sec.add(new Page.Opt(netTitle(), null));
                 status.description = netOnline ? s(R.string.st_net_online) : s(R.string.st_net_offline);
                 status.enabled = false;
                 sec.add(new Page.Opt(s(R.string.st_net_settings), host::openNetworkSettings));
+                toggleSection(p, s(R.string.st_weather_auto), look.weatherAuto, v -> {
+                    boolean saved = look.setWeatherAuto(v);
+                    if (saved) host.weatherAutoChanged();
+                    return saved;
+                });
+                Page.Section wsec = p.section(null, false);
+                Page.Opt city = wsec.add(new Page.Opt(s(R.string.st_weather_city), host::searchCity));
+                city.description = look.weatherCity.isEmpty() ? s(R.string.st_weather_auto_city) : look.weatherCity;
+                city.forward = true;
+                Page.Opt refresh = wsec.add(new Page.Opt(s(R.string.st_weather_refresh), host::refreshWeatherNow));
+                String weatherNow = host.weatherText();
+                refresh.description = weatherNow.isEmpty() ? s(R.string.st_weather_none) : weatherNow;
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
             case S_ABOUT: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_cat_about), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
-                p.descHeight = 100;
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_about));
                 Page.Section sec = p.section(null, false);
                 Page.Opt name = sec.add(new Page.Opt(s(R.string.menu_title), null));
                 name.description = host.versionText();
                 name.enabled = false;
+                link(sec, s(R.string.st_licenses), S_LICENSES);
+                link(sec, s(R.string.st_diag), S_DIAG);
                 p.footnote = s(R.string.st_credits);
-                break;
-            }
-            case S_FOLDER: {
-                p = new Page(screen, s(R.string.menu_title), folderKey == null ? "" : folderKey, false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
-                Page.Section sec = p.section(null, false);
-                int shown = 0;
-                if (folderKey != null) {
-                    for (String member : look.folderMembers(folderKey)) {
-                        final HomeItem target = byKey.get(member);
-                        if (target == null) continue;
-                        sec.add(new Page.Opt(target.label, () -> host.launch(target)));
-                        shown++;
-                    }
-                }
-                if (shown == 0) {
-                    Page.Opt none = sec.add(new Page.Opt(s(R.string.st_folder_empty), null));
-                    none.enabled = false;
-                }
-                Page.Opt edit = sec.add(new Page.Opt(s(R.string.st_folder_edit), () -> push(S_FOLDEDIT)));
-                edit.forward = true;
                 p.hint = s(R.string.st_hint_select);
                 break;
             }
-            case S_FOLDERS: {
-                p = new Page(screen, s(R.string.st_customize), s(R.string.st_folders_title), false);
-                p.width = 1056;
-                p.top = 212;
-                p.rowHeight = 76;
-                p.sectionGap = 24;
-                toggleSection(p, s(R.string.st_folders_show), look.foldersOn, v -> {
-                    boolean saved = look.setFoldersOn(v);
-                    if (saved) host.catalogChanged();
+            case S_LICENSES: {
+                p = wide(screen, s(R.string.st_cat_about), s(R.string.st_licenses));
+                int[][] cards = {{R.string.st_lic1_t, R.string.st_lic1_b}, {R.string.st_lic2_t, R.string.st_lic2_b},
+                        {R.string.st_lic3_t, R.string.st_lic3_b}, {R.string.st_lic4_t, R.string.st_lic4_b},
+                        {R.string.st_lic5_t, R.string.st_lic5_b}, {R.string.st_lic6_t, R.string.st_lic6_b},
+                        {R.string.st_lic7_t, R.string.st_lic7_b}, {R.string.st_lic8_t, R.string.st_lic8_b}};
+                p.cards = new ArrayList<>();
+                for (int[] card : cards) p.cards.add(new String[]{s(card[0]), s(card[1])});
+                p.hint = s(R.string.st_hint_back);
+                break;
+            }
+            case S_DIAG: {
+                p = wide(screen, s(R.string.st_cat_about), s(R.string.st_diag));
+                p.lines = new ArrayList<>(host.diagLines());
+                if (p.lines.isEmpty()) p.lines.add(s(R.string.st_diag_empty));
+                p.footnote = null;
+                p.hint = s(R.string.st_diag_hint);
+                break;
+            }
+            case S_LYRICS: {
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_lyrics));
+                p.sectionGap = 16;
+                toggleSection(p, s(R.string.st_lyrics_show), look.lyricsOn, v -> {
+                    boolean saved = look.setLyricsOn(v);
+                    host.musicChanged();
                     return saved;
                 });
+                toggleSection(p, s(R.string.st_lyrics_net), look.lyricsNet, v -> {
+                    boolean saved = look.setLyricsNet(v);
+                    host.musicChanged();
+                    return saved;
+                }).reason = s(R.string.st_lyrics_net_hint);
                 Page.Section sec = p.section(null, false);
-                for (String name : look.folderNames()) {
-                    final String n = name;
-                    Page.Opt o = sec.add(new Page.Opt(name, () -> { folderKey = n; push(S_FOLDEDIT); }));
-                    o.forward = true;
-                }
-                sec.add(new Page.Opt(s(R.string.st_folder_new), () -> {
-                    if (look.folderNames().size() >= 6) { host.toast(s(R.string.st_folders_full)); return; }
-                    host.promptText(s(R.string.st_folder_new_title), "", text -> {
-                        if (text.isEmpty() || look.folderNames().contains(text)) return;
-                        if (look.saveFolder(text, new ArrayList<String>())) { host.catalogChanged(); refreshPage(); }
-                        else host.toast(s(R.string.st_save_failed));
-                    });
-                }));
-                p.hint = s(R.string.st_hint_select);
+                Page.Opt status = sec.add(new Page.Opt(s(R.string.st_lyrics_status), null));
+                status.description = host.songInfo();
+                status.enabled = false;
+                Page.Opt access = sec.add(new Page.Opt(s(R.string.st_lyrics_access), host::openNotificationAccess));
+                access.description = host.notificationAccess() ? s(R.string.st_lyrics_access_on) : s(R.string.st_lyrics_access_off);
+                access.forward = true;
+                link(sec, s(R.string.st_lyrics_look), S_LYRLOOK);
+                p.hint = s(R.string.st_hint_apply);
                 break;
             }
-            case S_FOLDEDIT: {
-                p = new Page(screen, s(R.string.st_folders_title), folderKey == null ? "" : folderKey, false);
-                p.width = 1056;
-                p.top = 260;
-                p.rowHeight = 88;
-                Page.Section sec = p.section(null, false);
-                final String name = folderKey;
-                if (name != null) {
-                    Page.Opt rn = sec.add(new Page.Opt(s(R.string.st_folder_rename), () ->
-                            host.promptText(s(R.string.st_folder_rename), name, text -> {
-                                if (text.isEmpty() || text.equals(name) || look.folderNames().contains(text)) return;
-                                if (look.renameFolder(name, text)) { folderKey = text; host.catalogChanged(); refreshPage(); }
-                                else host.toast(s(R.string.st_save_failed));
-                            })));
-                    rn.description = name;
-                    Page.Opt choose = sec.add(new Page.Opt(s(R.string.st_folder_apps), () -> chooseFolderApps(name)));
-                    choose.description = s(R.string.st_folder_count, look.folderMembers(name).size());
-                    sec.add(new Page.Opt(s(R.string.st_folder_delete), () ->
-                            host.confirm(s(R.string.st_folder_delete_q, name), () -> {
-                                if (!look.deleteFolder(name)) { host.toast(s(R.string.st_save_failed)); return; }
-                                folderKey = null;
-                                host.catalogChanged();
-                                pop();
-                                if (top() == S_FOLDER) pop();
-                            })));
+            case S_LYRLOOK: {
+                p = wide(screen, s(R.string.st_cat_lyrics), s(R.string.st_lyrics_look));
+                p.sectionGap = 16;
+                Page.Section size = p.section(s(R.string.st_lyr_size), true);
+                int[] sizeNames = {R.string.st_lyr_small, R.string.st_lyr_medium, R.string.st_lyr_large, R.string.st_lyr_xl};
+                for (int i = 0; i < 4; i++) {
+                    final int v = i;
+                    Page.Opt o = size.add(new Page.Opt(s(sizeNames[i]), () -> {
+                        if (look.setLyricsSize(v)) refreshPage(); else host.toast(s(R.string.st_save_failed));
+                    }));
+                    o.checked = look.lyricsSize == i;
                 }
+                Page.Section lines = p.section(s(R.string.st_lyr_lines), true);
+                int[] lineValues = {1, 3};
+                int[] lineNames = {R.string.st_lyr_one, R.string.st_lyr_three};
+                for (int i = 0; i < 2; i++) {
+                    final int v = lineValues[i];
+                    Page.Opt o = lines.add(new Page.Opt(s(lineNames[i]), () -> {
+                        if (look.setLyricsLines(v)) refreshPage(); else host.toast(s(R.string.st_save_failed));
+                    }));
+                    o.checked = look.lyricsLines == v;
+                }
+                for (int group = 0; group < 2; group++) {
+                    Page.Section ac = p.section(group == 0 ? s(R.string.st_lyr_color) : null, true);
+                    for (int i = group * 3; i < group * 3 + 3; i++) {
+                        final String v = Look.ACCENTS.get(i);
+                        Page.Opt o = ac.add(new Page.Opt(s(accentName(v)), () -> {
+                            if (look.setLyricsColor(v)) refreshPage(); else host.toast(s(R.string.st_save_failed));
+                        }));
+                        o.checked = v.equals(look.lyricsColor);
+                    }
+                }
+                toggleSection(p, s(R.string.st_lyr_title), look.lyricsTitle, v -> look.setLyricsTitle(v));
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
             case S_UPDATE: {
                 p = new Page(screen, s(R.string.st_settings), s(R.string.st_update_title), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 212;
                 p.rowHeight = 76;
                 p.descHeight = 100;
@@ -1684,26 +1963,24 @@ public final class StageView extends View {
                 break;
             }
             case S_STYLE: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_style), false);
-                p.width = 1056;
-                p.top = 212;
+                p = wide(screen, s(R.string.st_cat_display), s(R.string.st_style));
                 p.rowHeight = 68;
                 p.sectionGap = 16;
-                toggleSection(p, s(R.string.st_glass), look.glassUi, v -> look.setGlassUi(v));
-                toggleSection(p, s(R.string.st_icons_glass), look.iconGlass, v -> look.setIconGlass(v));
-                toggleSection(p, s(R.string.st_sound), look.sound, v -> look.setSound(v));
+                final boolean clear = look.glassUi && look.iconGlass;
+                toggleSection(p, s(R.string.st_clear), clear, v -> {
+                    boolean glass = look.setGlassUi(v), icons = look.setIconGlass(v);
+                    return glass && icons;
+                }).reason = s(R.string.st_clear_desc);
                 toggleSection(p, s(R.string.st_night), look.night, v -> {
                     boolean saved = look.setNight(v);
                     updateNight();
                     return saved;
                 });
-                int[] acNames = {R.string.st_accent_white, R.string.st_accent_gold, R.string.st_accent_coral,
-                        R.string.st_accent_mint, R.string.st_accent_sky, R.string.st_accent_lavender};
                 for (int group = 0; group < 2; group++) {
                     Page.Section ac = p.section(group == 0 ? s(R.string.st_accent) : null, true);
                     for (int i = group * 3; i < group * 3 + 3; i++) {
                         final String v = Look.ACCENTS.get(i);
-                        Page.Opt o = ac.add(new Page.Opt(s(acNames[i]), () -> {
+                        Page.Opt o = ac.add(new Page.Opt(s(accentName(v)), () -> {
                             if (look.setAccent(v)) refreshPage(); else host.toast(s(R.string.st_save_failed));
                         }));
                         o.checked = v.equals(look.accent);
@@ -1714,7 +1991,7 @@ public final class StageView extends View {
             }
             case S_LANG: {
                 p = new Page(screen, s(R.string.st_settings), s(R.string.st_language), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 260;
                 p.rowHeight = 88;
                 Page.Section sec = p.section(null, false);
@@ -1730,28 +2007,26 @@ public final class StageView extends View {
                 break;
             }
             case S_INPUTS: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_inputs), false);
-                p.width = 1056;
-                p.top = 212;
-                p.descHeight = 96;
-                p.sectionGap = 28;
-                Page.Section sec = p.section(null, false);
+                p = wide(screen, s(R.string.st_settings), s(R.string.st_cat_devices));
                 Map<String, String> inputLabels = host.inputs();
-                String ps4Id = look.ps4InputId();
-                for (Map.Entry<String, String> e : inputLabels.entrySet()) {
-                    final String id = e.getKey();
-                    Page.Opt o = sec.add(new Page.Opt(e.getValue(), () -> host.openInput(id)));
-                    String info = host.inputInfo(id);
-                    o.description = id.equals(ps4Id) ? "PS4 \u00b7 " + info : info;
-                }
                 if (inputLabels.isEmpty()) {
-                    Page.Opt none = sec.add(new Page.Opt(s(R.string.inputs_none), null));
+                    Page.Opt none = p.section(null, false).add(new Page.Opt(s(R.string.inputs_none), null));
                     none.enabled = false;
+                } else {
+                    List<Map.Entry<String, String>> entries = new ArrayList<>(inputLabels.entrySet());
+                    for (int from = 0; from < entries.size(); from += 4) {
+                        Page.Section row = p.section(from == 0 ? s(R.string.st_inputs) : null, true);
+                        for (int i = from; i < Math.min(entries.size(), from + 4); i++) {
+                            final String id = entries.get(i).getKey();
+                            row.add(new Page.Opt(inputName(id, entries.get(i).getValue()), () -> host.openInput(id)));
+                        }
+                    }
                 }
                 Page.Section mode = p.section(s(R.string.st_inputs_show), true);
-                int[] modeNames = {R.string.st_in_auto, R.string.st_in_always, R.string.st_in_never};
-                for (int i = 0; i < Look.INPUT_MODES.size(); i++) {
-                    final String v = Look.INPUT_MODES.get(i);
+                String[] modeValues = {Look.IN_ALWAYS, Look.IN_AUTO, Look.IN_NEVER};
+                int[] modeNames = {R.string.st_in_always, R.string.st_in_auto, R.string.st_in_never};
+                for (int i = 0; i < modeValues.length; i++) {
+                    final String v = modeValues[i];
                     Page.Opt o = mode.add(new Page.Opt(s(modeNames[i]), () -> {
                         if (look.setInputsMode(v)) { host.catalogChanged(); refreshPage(); }
                         else host.toast(s(R.string.st_save_failed));
@@ -1763,28 +2038,16 @@ public final class StageView extends View {
                 HomeItem chosen = look.mediaPackage() == null ? null : byKey.get(look.mediaPackage());
                 mediaOpt.description = chosen != null ? chosen.label : s(R.string.st_media_none);
                 mediaOpt.forward = true;
+                Page.Opt popKey = med.add(new Page.Opt(s(R.string.st_popup_key), () -> startCapture(CAP_POPUP)));
+                popKey.description = look.popupKey == 0 ? s(R.string.st_key_none) : keyName(look.popupKey);
+                popKey.forward = true;
+                toggleSection(p, s(R.string.st_popups), look.popups, v -> look.setPopups(v));
                 p.hint = s(R.string.st_hint_input);
-                break;
-            }
-            case S_PS4: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_ps4), false);
-                p.width = 1056;
-                p.top = 260;
-                Page.Section sec = p.section(s(R.string.st_ps4_question), false);
-                String ps4Id = look.ps4InputId();
-                Page.Opt none = sec.add(new Page.Opt(s(R.string.st_ps4_none), () -> assignPs4(null)));
-                none.checked = ps4Id == null;
-                for (Map.Entry<String, String> e : host.inputs().entrySet()) {
-                    final String id = e.getKey();
-                    Page.Opt o = sec.add(new Page.Opt(e.getValue(), () -> assignPs4(id)));
-                    o.checked = id.equals(ps4Id);
-                }
-                p.hint = s(R.string.st_hint_apply);
                 break;
             }
             case S_CLOCK: {
                 p = new Page(screen, s(R.string.st_settings), s(R.string.st_clock), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 260;
                 p.rowHeight = 88;
                 Page.Section sec = p.section(null, false);
@@ -1818,7 +2081,7 @@ public final class StageView extends View {
             }
             case S_CONNECTED: {
                 p = new Page(screen, s(R.string.menu_title), s(R.string.st_inputs), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 260;
                 Page.Section sec = p.section(null, false);
                 Map<String, String> list = Look.IN_ALWAYS.equals(look.inputsMode) ? host.inputs() : connected;
@@ -1841,11 +2104,11 @@ public final class StageView extends View {
             }
             case S_SLIDESHOW: {
                 p = new Page(screen, s(R.string.st_background), s(R.string.st_slideshow), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 212;
                 p.rowHeight = 76;
                 p.descHeight = 100;
-                p.sectionGap = 24;
+                p.sectionGap = 16;
                 Page.Section src = p.section(s(R.string.st_photo_source), true);
                 int[] srcNames = {R.string.st_src_builtin, R.string.st_src_own, R.string.st_src_both};
                 for (int i = 0; i < Look.SOURCES.size(); i++) {
@@ -1891,18 +2154,11 @@ public final class StageView extends View {
                 break;
             }
             case S_APPS: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_customize), false);
-                p.width = 1056;
-                p.top = 204;
+                p = new Page(screen, s(R.string.st_cat_home), s(R.string.st_names_icons), false);
+                p.width = 1400;
+                p.top = 212;
                 p.rowHeight = 62;
                 Page.Section sec = p.section(null, false);
-                String orderName = look.recentFirst ? s(R.string.st_order_recent) : s(R.string.st_order_custom);
-                sec.add(new Page.Opt(s(R.string.st_home_order) + ": " + orderName, () -> {
-                    if (look.setRecentFirst(!look.recentFirst)) { rebuildHome(); refreshPage(); }
-                    else host.toast(s(R.string.st_save_failed));
-                }));
-                Page.Opt folderRow = sec.add(new Page.Opt(s(R.string.st_folders_title), () -> push(S_FOLDERS)));
-                folderRow.forward = true;
                 for (HomeItem item : homeItems) {
                     final String key = item.key;
                     Page.Opt o = sec.add(new Page.Opt(item.label, () -> { editKey = key; push(S_APPEDIT); }));
@@ -1917,8 +2173,8 @@ public final class StageView extends View {
             }
             case S_APPEDIT: {
                 final HomeItem item = editKey == null ? null : byKey.get(editKey);
-                p = new Page(screen, s(R.string.st_customize), item != null ? item.label : "", false);
-                p.width = 1056;
+                p = new Page(screen, s(R.string.st_names_icons), item != null ? item.label : "", false);
+                p.width = 1400;
                 p.top = 260;
                 Page.Section sec = p.section(null, false);
                 if (item != null) {
@@ -1942,7 +2198,7 @@ public final class StageView extends View {
             }
             case S_SEARCH: {
                 p = new Page(screen, s(R.string.menu_title), s(R.string.st_search_title), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 212;
                 p.rowHeight = 72;
                 Page.Section sec = p.section(null, false);
@@ -1965,7 +2221,7 @@ public final class StageView extends View {
             }
             case S_GREETING: {
                 p = new Page(screen, s(R.string.st_settings), s(R.string.st_greeting), false);
-                p.width = 1056;
+                p.width = 1400;
                 p.top = 260;
                 p.rowHeight = 88;
                 Page.Section sec = p.section(null, false);
@@ -2035,25 +2291,6 @@ public final class StageView extends View {
         invalidate();
     }
 
-    private void assignPs4(String inputId) {
-        String old = look.ps4InputId();
-        if (inputId == null ? old == null : inputId.equals(old)) return;
-        if (!look.setPs4InputId(inputId)) { host.toast(s(R.string.st_save_failed)); return; }
-        List<String> keys = look.homeKeys();
-        String oldKey = old == null ? null : Look.INPUT_PREFIX + old;
-        String newKey = inputId == null ? null : Look.INPUT_PREFIX + inputId;
-        int at = oldKey == null ? -1 : keys.indexOf(oldKey);
-        if (at >= 0) {
-            if (newKey != null) keys.set(at, newKey); else keys.remove(at);
-        } else if (newKey != null && keys.size() < Look.HOME_MAX) {
-            keys.add(newKey);
-        }
-        if (keys.isEmpty()) keys.add(oldKey);
-        look.saveHomeKeys(keys);
-        host.catalogChanged();
-        refreshPage();
-    }
-
     private int firstEnabledRow(Page p) {
         List<Page.Row> rows = p.rows();
         for (int i = 0; i < rows.size(); i++) if (rowEnabled(rows.get(i))) return i;
@@ -2090,13 +2327,32 @@ public final class StageView extends View {
     // ------------------------------------------------------------------ wallpaper gallery
 
     private void enterWallpaper() {
-        wallFocus = Walls.indexOf(look.wallpaper);
+        wallFocus = Walls.isOwn(look.wallpaper) ? 0 : Walls.indexOf(look.wallpaper);
         wallBack = false;
         int first = HomePainter.clampInt(wallFocus - 2, 0, Math.max(0, Walls.ALL.length - 6));
         wallFirst.jump(first);
         candidate = null;
         candidateBackdrop = null;
         applyWhenLoaded = false;
+        // With an own photo as background no gallery picture is "current": load the first one to show.
+        if (Walls.isOwn(look.wallpaper)) loadCandidate(Walls.ALL[wallFocus], ++wallToken, 0);
+    }
+
+    private void loadCandidate(final Walls.Wall wall, final int token, long delay) {
+        final Context context = getContext().getApplicationContext();
+        postDelayed(() -> {
+            if (token != wallToken) return;
+            host.work(() -> {
+                Scene loaded = Scene.load(context, wall, true);
+                post(() -> {
+                    if (token != wallToken || loaded == null) return;
+                    candidate = loaded;
+                    candidateBackdrop = homePainter.composeBackdrop(loaded, look);
+                    if (applyWhenLoaded) applyCandidate();
+                    invalidate();
+                });
+            });
+        }, delay);
     }
 
     private void moveWallpaper(int delta) {
@@ -2116,20 +2372,7 @@ public final class StageView extends View {
             invalidate();
             return;
         }
-        final Context context = getContext().getApplicationContext();
-        postDelayed(() -> {
-            if (token != wallToken) return;
-            host.work(() -> {
-                Scene loaded = Scene.load(context, wall, true);
-                post(() -> {
-                    if (token != wallToken || loaded == null) return;
-                    candidate = loaded;
-                    candidateBackdrop = homePainter.composeBackdrop(loaded, look);
-                    if (applyWhenLoaded) applyCandidate();
-                    invalidate();
-                });
-            });
-        }, WALL_DELAY);
+        loadCandidate(wall, token, WALL_DELAY);
         invalidate();
     }
 
@@ -2345,9 +2588,13 @@ public final class StageView extends View {
             if (event.getAction() == KeyEvent.ACTION_DOWN) { swallowKey = event.getKeyCode(); stopSaver(); }
             return true;
         }
+        if (capture != CAP_NONE) {
+            captureKey(event);
+            return true;
+        }
         if (popupTitle != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
                 && SystemClock.uptimeMillis() - popupAt < POPUP_MS
-                && (event.getKeyCode() == KeyEvent.KEYCODE_PROG_RED
+                && ((look.popupKey != 0 && event.getKeyCode() == look.popupKey)
                 || (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER && top() == S_HOME))) {
             Runnable action = popupAction;
             popupTitle = null;
@@ -2358,6 +2605,12 @@ public final class StageView extends View {
         }
         if (swallowKey == event.getKeyCode()) {
             if (event.getAction() == KeyEvent.ACTION_UP) swallowKey = -1;
+            return true;
+        }
+        if (look.panelKey != 0 && event.getKeyCode() == look.panelKey && (top() == S_HOME || top() == S_PANEL)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (top() == S_HOME) openPanel(); else closePanel();
+            }
             return true;
         }
         if (look.sound && look.navSound && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
@@ -2478,16 +2731,6 @@ public final class StageView extends View {
             else if (key == next && util < utilKinds().length - 1) { util++; lens.to(util, dur(140)); }
             else if (key == toApps && n > 0) homeZone = HomePainter.Z_APPS;
             else if (key == KeyEvent.KEYCODE_DPAD_CENTER) openUtil();
-        }
-        invalidate();
-    }
-
-    private void settingsKey(int key) {
-        if (key == KeyEvent.KEYCODE_DPAD_UP && groupFocus > 0) groupFocus--;
-        else if (key == KeyEvent.KEYCODE_DPAD_DOWN && groupFocus < GROUPS - 1) groupFocus++;
-        else if (key == KeyEvent.KEYCODE_DPAD_CENTER) {
-            int[] screens = {S_BACKGROUND, S_LAYOUT, S_TYPE, S_FOCUS, S_EDITOR, S_TV};
-            push(screens[groupFocus]);
         }
         invalidate();
     }

@@ -42,7 +42,7 @@ final class Look {
     static final List<String> FONTS = Arrays.asList(FONT_MANROPE, FONT_GEIST, FONT_NEWSREADER, FONT_ROBOTO, FONT_CONDENSED, FONT_SERIF);
     static final List<String> ROTATIONS = Arrays.asList(ROT_FIXED, ROT_OPEN, ROT_5, ROT_15, ROT_60);
 
-    /** Home holds one to nine apps, like CleanFrame. */
+    /** Home holds one to ten apps (two rows of five). */
     static final int HOME_MAX = 10;
     static final String INPUT_PREFIX = "input:";
     static final String FOLDER_PREFIX = "folder:";
@@ -70,8 +70,21 @@ final class Look {
     /** 0 normal, 1 large, 2 extra large. */
     int clockSize;
     String accent, photoSource, inputsMode, language;
-    boolean shuffle, recentFirst, dateOn, fade, glassUi, sound, night, foldersOn, autoUpdate, iconGlass, netIcon;
-    boolean colorIcons, popups, autoInputs, twoRows, navSound;
+    boolean shuffle, recentFirst, dateOn, fade, glassUi, sound, night, autoUpdate, iconGlass, netIcon;
+    boolean popups, navSound;
+    /** Fixed since Update 12: colour logos when Clear is off, and two rows on Home. */
+    final boolean colorIcons = true, twoRows = true;
+    /** Weather place: found by the internet address, or a city picked by hand. */
+    boolean weatherAuto;
+    String weatherCity, weatherLat, weatherLon;
+    /** Freely assigned remote keys; panelKey 0 = only the menu key. */
+    int popupKey, panelKey;
+    boolean lyricsOn, lyricsNet, lyricsTitle;
+    /** 0 small .. 3 very large. */
+    int lyricsSize;
+    /** 1 or 3 lines. */
+    int lyricsLines;
+    String lyricsColor;
     /** 0 Pop, 1 Glass, 2 Marimba, 3 Retro, 4 Soft. */
     int soundTheme;
     /** 0 calm, 1 normal, 2 ultra. */
@@ -86,6 +99,7 @@ final class Look {
 
     Look(SharedPreferences prefs) {
         this.prefs = prefs;
+        migrate();
         bg = BG_PHOTO; // Hell and Dunkel were removed: the photo background is the only one.
         layout = pick("layout", LAYOUTS, LAYOUT_DOCK);
         apps = pick("apps", SHOWS, SHOW_BOTH);
@@ -99,7 +113,7 @@ final class Look {
         clockSize = Math.max(0, Math.min(2, prefs.getInt(P + "clock_size", 1)));
         accent = pick("accent", ACCENTS, ACCENT_WHITE);
         photoSource = pick("photo_source", SOURCES, SRC_BUILTIN);
-        inputsMode = pick("inputs_mode", INPUT_MODES, IN_AUTO);
+        inputsMode = pick("inputs_mode", INPUT_MODES, IN_ALWAYS);
         shuffle = prefs.getBoolean(P + "shuffle", false);
         recentFirst = prefs.getBoolean(P + "recent_first", false);
         saverMinutes = prefs.getInt(P + "saver", 10);
@@ -109,20 +123,50 @@ final class Look {
         glassUi = prefs.getBoolean(P + "glass_ui", true);
         sound = prefs.getBoolean(P + "sound", true);
         night = prefs.getBoolean(P + "night", true);
-        foldersOn = prefs.getBoolean(P + "folders_on", true);
         autoUpdate = prefs.getBoolean(P + "auto_update", true);
         iconGlass = prefs.getBoolean(P + "icon_glass", true);
         netIcon = prefs.getBoolean(P + "net_icon", true);
-        colorIcons = prefs.getBoolean(P + "color_icons", true);
         popups = prefs.getBoolean(P + "popups", true);
-        autoInputs = prefs.getBoolean(P + "auto_inputs", false);
-        twoRows = prefs.getBoolean(P + "two_rows", true);
         navSound = prefs.getBoolean(P + "nav_sound", false);
         soundTheme = Math.max(0, Math.min(Sfx.THEMES - 1, prefs.getInt(P + "sound_theme", 0)));
         animLevel = Math.max(0, Math.min(2, prefs.getInt(P + "anim_level", 1)));
         soundVolume = Math.max(0, Math.min(100, prefs.getInt(P + "sound_volume", 60)));
         birthMonth = prefs.getInt(P + "birth_month", 0);
         birthDay = prefs.getInt(P + "birth_day", 0);
+        weatherAuto = prefs.getBoolean(P + "weather_auto", true);
+        weatherCity = prefs.getString(P + "weather_city", "");
+        weatherLat = prefs.getString(P + "weather_lat", "");
+        weatherLon = prefs.getString(P + "weather_lon", "");
+        popupKey = prefs.getInt(P + "popup_key", 183); // KeyEvent.KEYCODE_PROG_RED
+        panelKey = prefs.getInt(P + "panel_key", 0);
+        lyricsOn = prefs.getBoolean(P + "lyrics_on", true);
+        lyricsNet = prefs.getBoolean(P + "lyrics_net", false);
+        lyricsTitle = prefs.getBoolean(P + "lyrics_title", true);
+        lyricsSize = Math.max(0, Math.min(3, prefs.getInt(P + "lyrics_size", 1)));
+        lyricsLines = prefs.getInt(P + "lyrics_lines", 3) == 1 ? 1 : 3;
+        lyricsColor = pick("lyrics_color", ACCENTS, ACCENT_WHITE);
+    }
+
+    /** One-time clean-up for Update 12: the inputs button shows again, app folders are gone. */
+    private void migrate() {
+        if (prefs.getBoolean("stage_mig12", false)) return;
+        SharedPreferences.Editor edit = prefs.edit().putBoolean("stage_mig12", true);
+        if (IN_NEVER.equals(prefs.getString(P + "inputs_mode", IN_ALWAYS))) edit.putString(P + "inputs_mode", IN_ALWAYS);
+        edit.remove(KEY_FOLDER_DATA).remove(P + "folders_on");
+        String home = prefs.getString(KEY_HOME, null);
+        if (home != null) {
+            try {
+                JSONArray old = new JSONArray(home), kept = new JSONArray();
+                for (int i = 0; i < old.length(); i++) {
+                    String key = old.optString(i, "");
+                    if (!key.startsWith(FOLDER_PREFIX)) kept.put(key);
+                }
+                edit.putString(KEY_HOME, kept.toString());
+            } catch (JSONException broken) {
+                edit.remove(KEY_HOME);
+            }
+        }
+        edit.commit();
     }
 
     private String pick(String key, List<String> allowed, String fallback) {
@@ -187,8 +231,14 @@ final class Look {
         return true;
     }
 
+    /** The last time that was not "off", so switching the screensaver on again keeps it. */
+    int saverLast() { return prefs.getInt(P + "saver_last", 10); }
+
     boolean setSaverMinutes(int minutes) {
-        if (!prefs.edit().putInt(P + "saver", minutes).commit()) return false;
+        SharedPreferences.Editor edit = prefs.edit().putInt(P + "saver", minutes);
+        if (minutes > 0) edit.putInt(P + "saver_last", minutes);
+        else if (saverMinutes > 0) edit.putInt(P + "saver_last", saverMinutes);
+        if (!edit.commit()) return false;
         saverMinutes = minutes;
         return true;
     }
@@ -202,12 +252,6 @@ final class Look {
     boolean setDateOn(boolean on) {
         if (!prefs.edit().putBoolean(P + "date", on).commit()) return false;
         dateOn = on;
-        return true;
-    }
-
-    boolean setColorIcons(boolean on) {
-        if (!prefs.edit().putBoolean(P + "color_icons", on).commit()) return false;
-        colorIcons = on;
         return true;
     }
 
@@ -230,18 +274,6 @@ final class Look {
     boolean setNavSound(boolean on) {
         if (!prefs.edit().putBoolean(P + "nav_sound", on).commit()) return false;
         navSound = on;
-        return true;
-    }
-
-    boolean setAutoInputs(boolean on) {
-        if (!prefs.edit().putBoolean(P + "auto_inputs", on).commit()) return false;
-        autoInputs = on;
-        return true;
-    }
-
-    boolean setTwoRows(boolean on) {
-        if (!prefs.edit().putBoolean(P + "two_rows", on).commit()) return false;
-        twoRows = on;
         return true;
     }
 
@@ -311,12 +343,6 @@ final class Look {
         return prefs.edit().putString(KEY_PICKED, array.toString()).commit();
     }
 
-    boolean setFoldersOn(boolean on) {
-        if (!prefs.edit().putBoolean(P + "folders_on", on).commit()) return false;
-        foldersOn = on;
-        return true;
-    }
-
     boolean setAutoUpdate(boolean on) {
         if (!prefs.edit().putBoolean(P + "auto_update", on).commit()) return false;
         autoUpdate = on;
@@ -328,66 +354,86 @@ final class Look {
 
     void setLastUpdateCheck(long millis) { prefs.edit().putLong(P + "update_checked", millis).apply(); }
 
-    // ------------------------------------------------------------------ app folders
+    // ------------------------------------------------------------------ Update 12: weather, keys, lyrics
 
-    private JSONObject folderData() {
-        try {
-            return new JSONObject(prefs.getString(KEY_FOLDER_DATA, "{}"));
-        } catch (JSONException broken) {
-            return new JSONObject();
-        }
+    private boolean put(String key, boolean value) { return prefs.edit().putBoolean(P + key, value).commit(); }
+
+    private boolean put(String key, int value) { return prefs.edit().putInt(P + key, value).commit(); }
+
+    boolean setWeatherAuto(boolean on) {
+        if (!put("weather_auto", on)) return false;
+        weatherAuto = on;
+        return true;
     }
 
-    java.util.List<String> folderNames() {
-        java.util.List<String> names = new java.util.ArrayList<>();
-        java.util.Iterator<String> it = folderData().keys();
-        while (it.hasNext()) names.add(it.next());
-        java.util.Collections.sort(names);
-        return names;
+    /** Stored as text so the settings backup carries it; empty strings clear the place. */
+    boolean setWeatherPlace(String city, String lat, String lon) {
+        if (!prefs.edit().putString(P + "weather_city", city).putString(P + "weather_lat", lat)
+                .putString(P + "weather_lon", lon).commit()) return false;
+        weatherCity = city;
+        weatherLat = lat;
+        weatherLon = lon;
+        return true;
     }
 
-    java.util.List<String> folderMembers(String name) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        JSONArray array = folderData().optJSONArray(name);
-        if (array != null) for (int i = 0; i < array.length(); i++) out.add(array.optString(i, ""));
-        return out;
+    boolean setPopupKey(int key) {
+        if (!put("popup_key", key)) return false;
+        popupKey = key;
+        return true;
     }
 
-    /** Creates the folder or replaces its apps. */
-    boolean saveFolder(String name, java.util.List<String> members) {
-        try {
-            JSONObject data = folderData();
-            data.put(name, new JSONArray(members));
-            return prefs.edit().putString(KEY_FOLDER_DATA, data.toString()).commit();
-        } catch (JSONException broken) {
-            return false;
-        }
+    boolean setPanelKey(int key) {
+        if (!put("panel_key", key)) return false;
+        panelKey = key;
+        return true;
     }
 
-    /** Renames the folder and keeps its tile on Home. */
-    boolean renameFolder(String from, String to) {
-        try {
-            JSONObject data = folderData();
-            data.put(to, data.opt(from));
-            data.remove(from);
-            java.util.List<String> keys = homeKeys();
-            int at = keys.indexOf(FOLDER_PREFIX + from);
-            if (at >= 0) keys.set(at, FOLDER_PREFIX + to);
-            return prefs.edit().putString(KEY_FOLDER_DATA, data.toString())
-                    .putString(KEY_HOME, new JSONArray(keys).toString()).commit();
-        } catch (JSONException broken) {
-            return false;
-        }
+    boolean setLyricsOn(boolean on) {
+        if (!put("lyrics_on", on)) return false;
+        lyricsOn = on;
+        return true;
     }
 
-    boolean deleteFolder(String name) {
-        JSONObject data = folderData();
-        data.remove(name);
-        java.util.List<String> keys = homeKeys();
-        keys.remove(FOLDER_PREFIX + name);
-        return prefs.edit().putString(KEY_FOLDER_DATA, data.toString())
-                .putString(KEY_HOME, new JSONArray(keys).toString()).commit();
+    boolean setLyricsNet(boolean on) {
+        if (!put("lyrics_net", on)) return false;
+        lyricsNet = on;
+        return true;
     }
+
+    boolean setLyricsTitle(boolean on) {
+        if (!put("lyrics_title", on)) return false;
+        lyricsTitle = on;
+        return true;
+    }
+
+    boolean setLyricsSize(int size) {
+        if (!put("lyrics_size", size)) return false;
+        lyricsSize = size;
+        return true;
+    }
+
+    boolean setLyricsLines(int lines) {
+        if (!put("lyrics_lines", lines)) return false;
+        lyricsLines = lines;
+        return true;
+    }
+
+    boolean setLyricsColor(String value) {
+        if (!ACCENTS.contains(value) || !prefs.edit().putString(P + "lyrics_color", value).commit()) return false;
+        lyricsColor = value;
+        return true;
+    }
+
+    /** Colour of the current lyrics line; the deep shade on bright sky. */
+    int lyricsInk(boolean lightBackground) {
+        int i = Math.max(0, ACCENTS.indexOf(lyricsColor));
+        return lightBackground ? ACCENT_DEEP[i] : ACCENT_BRIGHT[i];
+    }
+
+    /** Whether the introduction was left with "classic view" chosen. */
+    boolean tourClassic() { return prefs.getBoolean("stage_tour_classic_v1", false); }
+
+    void setTourClassic(boolean on) { prefs.edit().putBoolean("stage_tour_classic_v1", on).commit(); }
 
     boolean setGlassUi(boolean on) {
         if (!prefs.edit().putBoolean(P + "glass_ui", on).commit()) return false;

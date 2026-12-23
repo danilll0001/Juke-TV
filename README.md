@@ -130,3 +130,18 @@ Luma TV is a home screen (launcher) for Android TV / Google TV, built natively i
 - HDMI console shortcuts.
 
 It needs no internet permission and stores everything locally. Install the APK from Releases with `adb`. On Google TV devices the stock launcher may keep the Home key; see the note above, including how to revert. Tested on a TCL Smart TV Pro (Android TV 14). The UI is German and English.
+
+
+## Update 12 (0.14.0-juke)
+
+- Neue Einführung im Vollbild mit echter Vorschau des Startbildschirms; die Wahl der klassischen Ansicht gilt erst am Ende.
+- Einstellungen neu geordnet (zehn Rubriken), alle Seiten breiter; Clear schaltet Glas-Optik und Symbole gemeinsam.
+- Akzentfarbe färbt Uhr, Datum, Begrüßung, App-Namen und die obere Leiste.
+- Farblogos werden einmal gezeichnet (kein Flackern mehr); Ordner entfernt; Eingänge-Knopf standardmäßig sichtbar.
+- Wetter: Ort automatisch (ipwho.is) oder Stadt per Suche; Schnellmenü mit Auswahllisten für Sprache und Bildschirmschoner.
+- Freie Tasten für das Schnellmenü und die Geräte-Hinweise; Diagnose-Seite für angesteckte Geräte.
+- Songtexte: zeigt Titel und aktuelle Zeile laufender Musik (nur mit Zugriff auf Mediensitzungen; Laden aus dem Internet ist aus, bis man es einschaltet).
+
+### Datenschutz in Kürze
+
+Juke TV sendet nur dann Daten ins Internet, wenn die jeweilige Funktion benutzt wird: Wetter (api.open-meteo.com, geocoding-api.open-meteo.com; Ortsfindung über ipwho.is), Updates (api.github.com) und, nur auf Wunsch, Songtexte (lrclib.net: Künstler, Titel, Album, Länge). Es gibt keine Konten, keine Werbung und keine Nutzungsstatistik.

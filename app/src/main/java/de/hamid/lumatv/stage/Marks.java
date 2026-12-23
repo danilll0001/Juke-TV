@@ -170,6 +170,18 @@ final class Marks {
         }
     }
 
+    /** Draws an app icon once into a picture of its own. Worker thread; null when it cannot be drawn. */
+    static android.graphics.Bitmap render(Drawable icon, int size) {
+        try {
+            android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            icon.setBounds(0, 0, size, size);
+            icon.draw(new Canvas(bitmap));
+            return bitmap;
+        } catch (RuntimeException | OutOfMemoryError failed) {
+            return null;
+        }
+    }
+
     static boolean has(String id) { return id != null && DRAWABLE.containsKey(id); }
 
     /** Sorted ids of every bundled mark, for the "change icon" list. */
@@ -188,6 +200,7 @@ final class Marks {
     private final Map<String, Drawable> drawables = new HashMap<>();
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private final Paint picture = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
     Marks(Context context) {
         this.context = context;
@@ -223,12 +236,11 @@ final class Marks {
     void item(Canvas canvas, HomeItem item, float x, float y, float w, float h, float size, int color,
               boolean allowNativeIcon, Paint monogramText) {
         if (item.mark != null && drawMark(canvas, item.mark, x, y, w, h, size, color)) return;
-        if (allowNativeIcon && item.icon != null) {
+        if (allowNativeIcon && item.color != null) {
             float side = Math.min(w, h);
-            float left = x + (w - side) / 2, top = y + (h - side) / 2;
-            item.icon.setBounds(Math.round(left), Math.round(top), Math.round(left + side), Math.round(top + side));
-            item.icon.setAlpha(Color2.alpha(color));
-            item.icon.draw(canvas);
+            rect.set(x + (w - side) / 2, y + (h - side) / 2, x + (w + side) / 2, y + (h + side) / 2);
+            picture.setAlpha(Color2.alpha(color));
+            canvas.drawBitmap(item.color, null, rect, picture);
             return;
         }
         monogram(canvas, item.initials(), x, y, w, h, size, color, monogramText);

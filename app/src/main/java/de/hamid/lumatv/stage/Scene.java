@@ -109,6 +109,7 @@ final class Scene {
     /** Small gallery picture, 256 x 144. */
     static Bitmap thumb(Context context, Walls.Wall wall) {
         try {
+            if (wall.uri != null) return decodeUri(context, wall.uri, 256);
             if (wall.asset == null) return renderVector(context, wall.vector, 256, 144);
             return decode(context, wall.thumbAsset(), 1, false);
         } catch (IOException | RuntimeException | OutOfMemoryError failed) {

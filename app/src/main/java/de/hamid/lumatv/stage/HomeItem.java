@@ -16,6 +16,8 @@ final class HomeItem {
     final Drawable icon;
     /** White silhouette of the logo for the glass look (apps without a bundled mark). */
     android.graphics.Bitmap mono;
+    /** The colour logo, drawn once into a picture: drawing the icon itself every frame flickered. */
+    android.graphics.Bitmap color;
 
     HomeItem(String key, String label, AppEntry app, String inputId, String mark, Drawable icon) {
         this.key = key;

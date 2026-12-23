@@ -57,6 +57,8 @@ final class HomePainter {
         /** Kind of each visible control, left to right (or top to bottom): UTIL_*. */
         int[] utilKinds;
         String emptyText;
+        /** The song that is playing; null or empty hides that line. */
+        String lyricTitle, lyricPrev, lyricCur, lyricNext;
     }
 
     static final class Geom {
@@ -148,7 +150,14 @@ final class HomePainter {
         return Look.BG_LIGHT.equals(look.bg) ? 0xFFF2EFE8 : 0xFF0D0D0D;
     }
 
+    /** Ink for app names: the accent colour if one is chosen. */
     private static int appInk(Frame f) {
+        if (f.look.accentOn()) return f.look.accentColor(Look.BG_LIGHT.equals(f.look.bg));
+        return logoInk(f);
+    }
+
+    /** Ink for the glass logos, which stay neutral whatever the accent is. */
+    private static int logoInk(Frame f) {
         if (Look.BG_LIGHT.equals(f.look.bg)) return 0xFF1D1A16;
         if (f.look.photo() && f.scene != null) return f.scene.wall.appInk;
         return 0xFFF6F1E7;
@@ -249,7 +258,7 @@ final class HomePainter {
             c.drawColor(ground(f.look));
         }
         if (f.look.dock()) drawDock(c, f); else drawList(c, f);
-        drawClock(c, f);
+        drawLyrics(c, f, drawClock(c, f));
         drawUtils(c, f);
     }
 
@@ -412,6 +421,7 @@ final class HomePainter {
         int save = c.save();
         if (scale != 1f) c.scale(scale, scale, left + geom.tw / 2, top + geom.th / 2);
         int color = Color2.fade(ink, opacity);
+        int logo = Color2.fade(logoInk(f), opacity);
         if (!Look.SHOW_TEXT.equals(apps)) {
             float bx, by, bw, bh, size;
             if (Look.SHOW_ICONS.equals(apps)) { bx = 20; by = 28; bw = 136; bh = 88; size = 72; }
@@ -422,9 +432,9 @@ final class HomePainter {
             // Clear off: the app's own coloured logo. Clear on: white glass logos; apps without a bundled
             // mark get their own logo in grey, so no letter placeholders are left.
             boolean clearIcons = f.look.iconGlass;
-            boolean colored = f.look.colorIcons && !clearIcons && item.icon != null;
-            boolean greyLogo = clearIcons && item.mark == null && item.icon != null;
-            int iconColor = clearIcons ? Color2.fade(ink, opacity * .85f) : color;
+            boolean colored = f.look.colorIcons && !clearIcons && item.color != null;
+            boolean greyLogo = clearIcons && item.mark == null && (item.mono != null || item.color != null);
+            int iconColor = clearIcons ? Color2.fade(logoInk(f), opacity * .85f) : logo;
             if (greyLogo && item.mono != null) {
                 float side = Math.min(Math.min(bw, bh), size * 1.1f);
                 float ix = left + bx + (bw - side) / 2, iy = top + by + (bh - side) / 2;
@@ -435,11 +445,12 @@ final class HomePainter {
             } else if (colored || greyLogo) {
                 float side = Math.min(Math.min(bw, bh), size * 1.25f);
                 float ix = left + bx + (bw - side) / 2, iy = top + by + (bh - side) / 2;
-                item.icon.setBounds(Math.round(ix), Math.round(iy), Math.round(ix + side), Math.round(iy + side));
-                item.icon.setAlpha(Color2.alpha(iconColor));
-                if (greyLogo) item.icon.setColorFilter(GREY);
-                item.icon.draw(c);
-                item.icon.setColorFilter(null);
+                iconRect.set(ix, iy, ix + side, iy + side);
+                g.bitmap.setAlpha(Color2.alpha(iconColor));
+                if (greyLogo) g.bitmap.setColorFilter(GREY);
+                c.drawBitmap(item.color, null, iconRect, g.bitmap);
+                g.bitmap.setColorFilter(null);
+                g.bitmap.setAlpha(255);
             } else {
                 marks.item(c, item, left + bx, top + by, bw, bh, size, iconColor, false, mono);
             }
@@ -545,7 +556,21 @@ final class HomePainter {
         String apps = f.look.apps;
         if (!Look.SHOW_TEXT.equals(apps)) {
             boolean icons = Look.SHOW_ICONS.equals(apps);
-            marks.item(c, item, 112 + 28, y + (icons ? 20 : 32), icons ? 88 : 84, icons ? 88 : 64, icons ? 72 : 54, color, false, mono);
+            float mx = 112 + 28, my = y + (icons ? 20 : 32), mw = icons ? 88 : 84, mh = icons ? 88 : 64;
+            int logo = Color2.fade(logoInk(f), opacity);
+            float side = Math.min(mw, mh);
+            iconRect.set(mx + (mw - side) / 2, my + (mh - side) / 2, mx + (mw + side) / 2, my + (mh + side) / 2);
+            if (!f.look.iconGlass && item.color != null) {
+                g.bitmap.setAlpha(Color2.alpha(logo));
+                c.drawBitmap(item.color, null, iconRect, g.bitmap);
+                g.bitmap.setAlpha(255);
+            } else if (item.mark == null && item.mono != null) {
+                g.bitmap.setColorFilter(new android.graphics.PorterDuffColorFilter(logo, android.graphics.PorterDuff.Mode.SRC_IN));
+                c.drawBitmap(item.mono, null, iconRect, g.bitmap);
+                g.bitmap.setColorFilter(null);
+            } else {
+                marks.item(c, item, mx, my, mw, mh, icons ? 72 : 54, logo, false, mono);
+            }
         }
         if (!Look.SHOW_ICONS.equals(apps)) {
             float size = listNameSize(f, item);
@@ -563,12 +588,15 @@ final class HomePainter {
 
     // ------------------------------------------------------------------ clock and controls
 
-    private void drawClock(Canvas c, Frame f) {
+    /** Draws clock, date and greeting; returns the lower edge of the last line. */
+    private float drawClock(Canvas c, Frame f) {
         Walls.Region region = f.look.dock() ? (f.scene != null ? f.scene.wall.tl : null) : (f.scene != null ? f.scene.wall.tr : null);
         boolean photo = f.look.photo() && f.scene != null;
         int ink;
         if (!f.look.photo()) ink = Color2.fade(Look.BG_LIGHT.equals(f.look.bg) ? 0xFF1D1A16 : 0xFFF6F1E7, .72f);
         else ink = region != null ? region.ink : 0xFFF6F1E7;
+        boolean bright = region != null && region.pol == Walls.POL_DARK;
+        if (f.look.accentOn()) ink = f.look.accentColor(bright);
         float size = 48 + 16 * clampInt(f.look.clockSize, 0, 2);
         float lh = size * 4f / 3f;
         float top = (f.look.dock() ? 104 : 144) - lh / 2;
@@ -589,7 +617,7 @@ final class HomePainter {
         // Date: a small line under the clock.
         float lineTop = top + lh + 4;
         if (f.date != null && !f.date.isEmpty()) {
-            TextPaint dp = homeText(f, Type.PRIMARY, 26, 0f, Color2.fade(ink, .78f));
+            TextPaint dp = homeText(f, Type.PRIMARY, 26, 0f, Color2.fade(ink, f.look.accentOn() ? .9f : .78f));
             if (photo) {
                 if (region != null && region.pol == Walls.POL_DARK) g.shadow(2, 1, Color2.rgba(255, 248, 236, .24f));
                 else g.shadow(3, 1, Color2.rgba(0, 0, 0, .22f));
@@ -608,7 +636,7 @@ final class HomePainter {
 
         // Greeting (Horizon Home): a smaller line under the clock. Same ink and shadow as the clock.
         if (f.greeting != null && !f.greeting.isEmpty()) {
-            int greetInk = f.look.accentOn() ? f.look.accentColor(false) : Color2.fade(ink, .86f);
+            int greetInk = f.look.accentOn() ? ink : Color2.fade(ink, .86f);
             TextPaint gp = homeText(f, Type.PRIMARY, 30 + (size - 48) / 4, 0f, greetInk);
             if (photo) {
                 if (region != null && region.pol == Walls.POL_DARK) g.shadow(2, 1, Color2.rgba(255, 248, 236, .24f));
@@ -623,7 +651,88 @@ final class HomePainter {
                 gp.setTextAlign(Paint.Align.LEFT);
             }
             gp.clearShadowLayer();
+            lineTop += 40;
         }
+        return lineTop;
+    }
+
+    // ------------------------------------------------------------------ lyrics
+
+    private static final float[] LYRIC_SIZES = {30, 38, 48, 60};
+
+    /**
+     * The song under the greeting: title small, the line being sung large, its neighbours small. It
+     * gives up the neighbours first when there is not enough room above the dock.
+     */
+    private void drawLyrics(Canvas c, Frame f, float clockBottom) {
+        boolean title = f.lyricTitle != null && !f.lyricTitle.isEmpty();
+        boolean words = f.lyricCur != null && !f.lyricCur.isEmpty();
+        if (!title && !words) return;
+        Look look = f.look;
+        boolean dock = look.dock();
+        Walls.Region region = f.scene == null ? null : dock ? f.scene.wall.tl : f.scene.wall.tr;
+        boolean bright = region != null && region.pol == Walls.POL_DARK;
+        float width = dock ? 1100 : 440;
+        float size = LYRIC_SIZES[clampInt(look.lyricsSize, 0, 3)];
+        float side = Math.max(24, size * .62f);
+        int ink = look.lyricsInk(bright);
+        List<String> current = words ? wrap(homeText(f, Type.DISPLAY, size, -.5f / 48, ink), f.lyricCur, width, 2)
+                : new java.util.ArrayList<>();
+        boolean prev = words && look.lyricsLines == 3, next = prev;
+        float titleH = title ? 46 : 0, lineH = size * 1.3f, sideH = side * 1.55f;
+        float bottom = dock ? dock(look.apps, f.items.size(), f.rows2).y - 18
+                : 904 - (f.utilKinds.length - 1) * 64 - 18;
+        float height = titleH + current.size() * lineH + (prev ? sideH : 0) + (next ? sideH : 0);
+        if (height > bottom - clockBottom - 16 && prev) { prev = false; height -= sideH; }
+        if (height > bottom - clockBottom - 16 && next) { next = false; height -= sideH; }
+        if (height > bottom - clockBottom - 16 && current.size() > 1) {
+            current = wrap(homeText(f, Type.DISPLAY, size, -.5f / 48, ink), f.lyricCur, width, 1);
+            height -= lineH;
+        }
+        float y = Math.max(clockBottom + 16, Math.min(330, bottom - height));
+        boolean photo = look.photo() && f.scene != null;
+        if (photo) {
+            if (bright) g.shadow(6, 1, Color2.rgba(255, 248, 236, .5f));
+            else g.shadow(8, 2, Color2.rgba(0, 0, 0, .5f));
+        }
+        if (title) {
+            lyricLine(c, dock, homeText(f, Type.PRIMARY, 26, 0f, Color2.fade(ink, .82f)), f.lyricTitle, y, 34, width);
+            y += titleH;
+        }
+        if (prev) {
+            lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .55f)), f.lyricPrev, y, sideH, width);
+            y += sideH;
+        }
+        TextPaint big = homeText(f, Type.DISPLAY, size, -.5f / 48, ink);
+        for (String line : current) {
+            lyricLine(c, dock, big, line, y, lineH, width);
+            y += lineH;
+        }
+        if (next) lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .55f)), f.lyricNext, y, sideH, width);
+        g.font(type.manrope(500), 20, 0, 0).clearShadowLayer();
+    }
+
+    private void lyricLine(Canvas c, boolean left, TextPaint p, String text, float top, float height, float width) {
+        if (text == null || text.isEmpty()) return;
+        p.setTextAlign(left ? Paint.Align.LEFT : Paint.Align.RIGHT);
+        c.drawText(g.ellipsize(text, width), left ? 142 : 1780, g.baseline(p, top, height), p);
+        p.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** Greedy word wrap into at most {@code max} lines; the last one may end in an ellipsis. */
+    private List<String> wrap(TextPaint p, String text, float width, int max) {
+        List<String> out = new java.util.ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : text.split(" ")) {
+            if (line.length() > 0 && out.size() < max - 1 && p.measureText(line + " " + word) > width) {
+                out.add(line.toString());
+                line.setLength(0);
+            }
+            if (line.length() > 0) line.append(' ');
+            line.append(word);
+        }
+        out.add(g.ellipsize(line.toString(), width));
+        return out;
     }
 
     private void drawUtils(Canvas c, Frame f) {
@@ -634,6 +743,7 @@ final class HomePainter {
         boolean photo = f.look.photo() && region != null;
         boolean light = Look.BG_LIGHT.equals(f.look.bg);
         int ink = photo ? region.ink : light ? 0xFF1D1A16 : 0xFFF6F1E7;
+        if (f.look.accentOn()) ink = f.look.accentColor(photo ? region.pol == Walls.POL_DARK : light);
         float rest = photo ? region.rest : .62f, peer = photo ? region.peer : light ? .52f : .434f;
         boolean awake = f.zone == Z_UTIL;
         int n = Math.min(f.utilKinds.length, utilX.length);

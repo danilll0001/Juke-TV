@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
@@ -54,6 +55,8 @@ public final class StageActivity extends Activity implements StageView.Host {
     private static final long LAUNCH_GUARD_MS = 1200;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** Internet requests (weather, lyrics, city search, updates) run apart, so they never hold up the pictures. */
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private StageView stage;
     private Look look;
@@ -72,6 +75,7 @@ public final class StageActivity extends Activity implements StageView.Host {
     private final TvInputManager.TvInputCallback inputCallback = new TvInputManager.TvInputCallback() {
         @Override public void onInputStateChanged(String inputId, int state) {
             Integer previous = inputStates.put(inputId, state);
+            diag(getString(R.string.st_diag_hdmi, String.valueOf(inputCache.get(inputId)), state));
             main.removeCallbacks(inputRefresh);
             main.postDelayed(inputRefresh, 500);
             boolean plugged = state == TvInputManager.INPUT_STATE_CONNECTED
@@ -178,10 +182,18 @@ public final class StageActivity extends Activity implements StageView.Host {
         updateNetwork();
         if (!devicesRegistered) {
             android.content.IntentFilter media = new android.content.IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
+            media.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
+            media.addAction(Intent.ACTION_MEDIA_EJECT);
+            media.addAction(Intent.ACTION_MEDIA_REMOVED);
+            media.addAction(Intent.ACTION_MEDIA_CHECKING);
             media.addDataScheme("file");
             registerReceiver(deviceReceiver, media);
-            registerReceiver(deviceReceiver, new android.content.IntentFilter("android.hardware.usb.action.USB_DEVICE_ATTACHED"));
-            registerReceiver(deviceReceiver, new android.content.IntentFilter("android.bluetooth.device.action.ACL_CONNECTED"));
+            android.content.IntentFilter usb = new android.content.IntentFilter("android.hardware.usb.action.USB_DEVICE_ATTACHED");
+            usb.addAction("android.hardware.usb.action.USB_DEVICE_DETACHED");
+            registerReceiver(deviceReceiver, usb);
+            android.content.IntentFilter bluetooth = new android.content.IntentFilter("android.bluetooth.device.action.ACL_CONNECTED");
+            bluetooth.addAction("android.bluetooth.device.action.ACL_DISCONNECTED");
+            registerReceiver(deviceReceiver, bluetooth);
             devicesRegistered = true;
         }
         registerStorageNotice();
@@ -207,6 +219,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         if (catalogDirty) loadCatalog();
         stage.setHomeVisible(true);
         stage.requestFocus();
+        startPolling();
         if ("classic".equals(getSharedPreferences("luma_home", MODE_PRIVATE).getString("stage_look_ui_mode", "new"))) {
             startActivity(new Intent(this, DashboardActivity.class));
             overridePendingTransition(0, 0);
@@ -215,6 +228,7 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     @Override protected void onPause() {
         resumed = false;
+        stopPolling();
         main.removeCallbacks(clockTick);
         if (connectivity != null && netRegistered) {
             try {
@@ -247,6 +261,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             devicesRegistered = false;
         }
         worker.shutdownNow();
+        net.shutdownNow();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
@@ -306,7 +321,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
         inputCache = labels;
         stage.setConnectedInputs(plugged);
-        autoAddInputs();
+        cleanAutoInputs();
     }
 
     /** Puts every HDMI input the TV reports on Home once; removed ones stay removed. */
@@ -321,28 +336,6 @@ public final class StageActivity extends Activity implements StageView.Host {
         boolean changed = false;
         for (String id : seen) changed |= keys.remove(Look.INPUT_PREFIX + id);
         if (changed && look.saveHomeKeys(keys)) {
-            if (resumed) loadCatalog(); else catalogDirty = true;
-        }
-    }
-
-    private void autoAddInputs() {
-        cleanAutoInputs();
-        if (!look.autoInputs || inputCache.isEmpty()) return;
-        List<String> seen = look.seenInputs();
-        List<String> keys = look.homeKeys();
-        boolean added = false, fresh = false;
-        for (String id : inputCache.keySet()) {
-            if (seen.contains(id)) continue;
-            seen.add(id);
-            fresh = true;
-            String key = Look.INPUT_PREFIX + id;
-            if (!keys.contains(key) && keys.size() < Look.HOME_MAX) {
-                keys.add(key);
-                added = true;
-            }
-        }
-        if (fresh) look.setSeenInputs(seen);
-        if (added && look.saveHomeKeys(keys)) {
             if (resumed) loadCatalog(); else catalogDirty = true;
         }
     }
@@ -363,7 +356,7 @@ public final class StageActivity extends Activity implements StageView.Host {
                 String pickedMark = look.customMark(pkg);
                 if (Marks.has(pickedMark)) mark = pickedMark;
                 Drawable icon = null;
-                if (mark == null || (look.colorIcons && !Marks.has(pickedMark))) {
+                if (mark == null || !Marks.has(pickedMark)) {
                     try {
                         icon = pm.getActivityIcon(entry.component);
                     } catch (PackageManager.NameNotFoundException | RuntimeException gone) {
@@ -372,7 +365,10 @@ public final class StageActivity extends Activity implements StageView.Host {
                 }
                 String customLabel = look.customLabel(pkg);
                 HomeItem item = new HomeItem(pkg, customLabel != null ? customLabel : Marks.label(pkg, entry.label), entry, null, mark, icon);
-                if (mark == null && icon != null) item.mono = Marks.monoLogo(icon);
+                if (icon != null) {
+                    item.color = Marks.render(icon, 160);
+                    if (mark == null) item.mono = Marks.monoLogo(icon);
+                }
                 items.add(item);
             }
             boolean ps4Listed = false;
@@ -386,13 +382,6 @@ public final class StageActivity extends Activity implements StageView.Host {
                 String customLabel = look.customLabel(key);
                 String label = customLabel != null ? customLabel : isPs4 ? ps4Label : input.getValue();
                 items.add(new HomeItem(key, label, null, id, mark, null));
-            }
-            if (look.foldersOn) {
-                for (String folder : look.folderNames()) {
-                    String key = Look.FOLDER_PREFIX + folder;
-                    String pickedMark = look.customMark(key);
-                    items.add(new HomeItem(key, folder, null, null, Marks.has(pickedMark) ? pickedMark : "folder", null));
-                }
             }
             if (ps4 != null && !ps4Listed) {
                 String key = Look.INPUT_PREFIX + ps4;
@@ -625,7 +614,21 @@ public final class StageActivity extends Activity implements StageView.Host {
         final List<String> folders = look.photoFolders();
         worker.execute(() -> {
             final List<String> uris = queryPhotos(folders, 160);
-            main.post(() -> showPhotoDialog(uris));
+            main.post(() -> showPhotoDialog(uris, false));
+        });
+    }
+
+    /** One tap on a photo makes it the background. */
+    @Override public void pickWallpaperPhoto() {
+        final String permission = photoPermission();
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{permission}, REQ_PHOTOS);
+            return;
+        }
+        final List<String> folders = look.photoFolders();
+        worker.execute(() -> {
+            final List<String> uris = queryPhotos(folders, 160);
+            main.post(() -> showPhotoDialog(uris, true));
         });
     }
 
@@ -651,10 +654,11 @@ public final class StageActivity extends Activity implements StageView.Host {
     }
 
     /** A grid of photos; OK ticks or unticks one. Several can be chosen. */
-    private void showPhotoDialog(final List<String> candidates) {
+    private void showPhotoDialog(final List<String> candidates, final boolean single) {
         if (isDestroyed()) return;
-        final java.util.Set<String> chosen = new java.util.LinkedHashSet<>(look.pickedPhotos());
+        final java.util.Set<String> chosen = new java.util.LinkedHashSet<>(single ? new ArrayList<String>() : look.pickedPhotos());
         for (String uri : chosen) if (!candidates.contains(uri)) candidates.add(0, uri);
+        final AlertDialog[] shown = new AlertDialog[1];
         if (candidates.isEmpty()) {
             toast(getString(R.string.st_own_none));
             return;
@@ -726,13 +730,18 @@ public final class StageActivity extends Activity implements StageView.Host {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> {
             String uri = candidates.get(position);
+            if (single) {
+                if (shown[0] != null) shown[0].dismiss();
+                stage.useOwnPhoto("usr:" + uri);
+                return;
+            }
             if (!chosen.remove(uri)) chosen.add(uri);
             adapter.notifyDataSetChanged();
         });
-        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.LumaDialog)
-                .setTitle(R.string.st_photos_title)
-                .setView(grid)
-                .setPositiveButton(android.R.string.ok, (d, which) -> {
+        final AlertDialog.Builder builder = new AlertDialog.Builder(this, R.style.LumaDialog)
+                .setTitle(single ? R.string.st_own_bg : R.string.st_photos_title)
+                .setView(grid);
+        if (!single) builder.setPositiveButton(android.R.string.ok, (d, which) -> {
                     List<String> picked = new ArrayList<>(chosen);
                     if (picked.size() > 100) picked = new ArrayList<>(picked.subList(0, 100));
                     if (!look.setPickedPhotos(picked)) {
@@ -742,10 +751,9 @@ public final class StageActivity extends Activity implements StageView.Host {
                     if (!picked.isEmpty() && Look.SRC_BUILTIN.equals(look.photoSource)) look.setPhotoSource(Look.SRC_OWN);
                     pendingWallpaper = picked.size() == 1 ? "usr:" + picked.get(0) : null;
                     scanPhotos(false);
-                })
-                .setNeutralButton(R.string.st_folders, (d, which) -> pickFolders())
-                .setNegativeButton(R.string.cancel, null)
-                .create();
+                }).setNeutralButton(R.string.st_folders, (d, which) -> pickFolders());
+        final AlertDialog dialog = builder.setNegativeButton(R.string.cancel, null).create();
+        shown[0] = dialog;
         dialog.setOnDismissListener(d -> {
             loader.shutdownNow();
             stage.requestFocus();
@@ -921,10 +929,14 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     private final android.content.BroadcastReceiver deviceReceiver = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (!look.popups || intent.getAction() == null) return;
-            if ("android.bluetooth.device.action.ACL_CONNECTED".equals(intent.getAction())) {
+            String action = intent.getAction();
+            if (action == null) return;
+            String data = intent.getDataString();
+            diag(getString(R.string.st_diag_broadcast, action.substring(action.lastIndexOf('.') + 1) + (data == null ? "" : " " + data)));
+            if (!look.popups) return;
+            if ("android.bluetooth.device.action.ACL_CONNECTED".equals(action)) {
                 notifyDevice("bluetooth", getString(R.string.st_pop_bt), StageActivity.this::openBluetoothSettings);
-            } else {
+            } else if (Intent.ACTION_MEDIA_MOUNTED.equals(action) || "android.hardware.usb.action.USB_DEVICE_ATTACHED".equals(action)) {
                 notifyDevice("usb", getString(R.string.st_pop_usb), () -> stage.openMedia());
             }
         }
@@ -940,7 +952,92 @@ public final class StageActivity extends Activity implements StageView.Host {
         Long last = lastNotice.get(glyph);
         if (last != null && now - last < 8000) return;
         lastNotice.put(glyph, now);
-        stage.showPopup(glyph, title, getString(R.string.st_pop_hint), action);
+        String hint = look.popupKey == 0 ? getString(R.string.st_pop_hint_ok)
+                : getString(R.string.st_pop_hint_key, stage.keyName(look.popupKey));
+        stage.showPopup(glyph, title, hint, action);
+    }
+
+    // ------------------------------------------------------------------ diagnosis and polling
+
+    private final java.util.ArrayDeque<String> diagLog = new java.util.ArrayDeque<>();
+    private final Map<String, String> knownDevices = new LinkedHashMap<>();
+    private boolean devicesPrimed;
+    private boolean polling;
+
+    private void diag(String line) {
+        String time = new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new java.util.Date());
+        diagLog.addFirst(time + "  " + line);
+        while (diagLog.size() > 30) diagLog.removeLast();
+        if (stage != null) stage.diagChanged();
+    }
+
+    @Override public List<String> diagLines() { return new ArrayList<>(diagLog); }
+
+    /** Music every two seconds, devices every four. */
+    private final Runnable pollTick = new Runnable() {
+        private boolean devicesDue;
+
+        @Override public void run() {
+            if (!polling) return;
+            devicesDue = !devicesDue;
+            if (devicesDue) pollDevices();
+            pollMusic();
+            main.postDelayed(this, 2000);
+        }
+    };
+
+    private void startPolling() {
+        if (polling) return;
+        polling = true;
+        main.post(pollTick);
+    }
+
+    private void stopPolling() {
+        polling = false;
+        main.removeCallbacks(pollTick);
+    }
+
+    /**
+     * Some TVs never send the plug-in broadcasts, so removable storage and USB devices are also compared
+     * every few seconds: whatever is new since the last look gets a card.
+     */
+    private void pollDevices() {
+        Map<String, String> now = new LinkedHashMap<>();
+        try {
+            android.os.storage.StorageManager manager = (android.os.storage.StorageManager) getSystemService(Context.STORAGE_SERVICE);
+            if (manager != null) {
+                for (android.os.storage.StorageVolume volume : manager.getStorageVolumes()) {
+                    if (volume.isRemovable() && android.os.Environment.MEDIA_MOUNTED.equals(volume.getState())) {
+                        String name = volume.getDescription(this);
+                        now.put("vol:" + volume.getUuid() + ":" + name, name == null || name.isEmpty() ? getString(R.string.st_pop_usb) : name);
+                    }
+                }
+            }
+            android.hardware.usb.UsbManager usb = (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
+            if (usb != null) {
+                for (android.hardware.usb.UsbDevice device : usb.getDeviceList().values()) {
+                    String name = device.getProductName();
+                    now.put("usb:" + device.getDeviceName() + ":" + device.getVendorId() + ":" + device.getProductId(),
+                            (name == null ? "USB" : name) + String.format(Locale.ROOT, " (%04x:%04x)", device.getVendorId(), device.getProductId()));
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            return;
+        }
+        if (devicesPrimed) {
+            for (Map.Entry<String, String> e : now.entrySet()) {
+                if (knownDevices.containsKey(e.getKey())) continue;
+                diag(getString(R.string.st_diag_new, e.getValue()));
+                boolean volume = e.getKey().startsWith("vol:");
+                notifyDevice("usb", volume ? getString(R.string.st_pop_input, e.getValue()) : getString(R.string.st_pop_usb), () -> stage.openMedia());
+            }
+            for (Map.Entry<String, String> e : knownDevices.entrySet()) {
+                if (!now.containsKey(e.getKey())) diag(getString(R.string.st_diag_gone, e.getValue()));
+            }
+        }
+        knownDevices.clear();
+        knownDevices.putAll(now);
+        devicesPrimed = true;
     }
 
     /** Android 11 and newer report plugged-in storage reliably through the storage manager. */
@@ -952,8 +1049,9 @@ public final class StageActivity extends Activity implements StageView.Host {
             if (manager == null) return;
             android.os.storage.StorageManager.StorageVolumeCallback callback = new android.os.storage.StorageManager.StorageVolumeCallback() {
                 @Override public void onStateChanged(android.os.storage.StorageVolume volume) {
+                    String name = volume.getDescription(StageActivity.this);
+                    diag(getString(R.string.st_diag_broadcast, "StorageVolumeCallback " + name + " " + volume.getState()));
                     if (volume.isRemovable() && android.os.Environment.MEDIA_MOUNTED.equals(volume.getState())) {
-                        String name = volume.getDescription(StageActivity.this);
                         notifyDevice("usb", name == null || name.isEmpty() ? getString(R.string.st_pop_usb)
                                 : getString(R.string.st_pop_input, name), () -> stage.openMedia());
                     }
@@ -966,9 +1064,196 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
     }
 
+    // ------------------------------------------------------------------ the song that is playing
+
+    private static final String[] MUSIC_APPS = {"spotify", "deezer", "youtube.music", "youtubemusic", "tvmusic", "tidal",
+            "amazon.mp3", "amazon.music", "amazonmusic", "apple.android.music", "soundcloud", "qobuz", "napster", "rhapsody"};
+    private static final String AGENT = "JukeTV (https://github.com/danilll0001/luma-tv)";
+    private Lyrics current;
+    private String shownInfo = "";
+
+    private ComponentName watcher() { return new ComponentName(this, MediaWatcher.class); }
+
+    @Override public boolean notificationAccess() {
+        try {
+            android.app.NotificationManager manager = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            return manager != null && manager.isNotificationListenerAccessGranted(watcher());
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /** Music apps by name; YouTube only when it looks like a song (known artist, one to fifteen minutes). */
+    private static boolean isSong(String pkg, String artist, long durationMs) {
+        String p = pkg.toLowerCase(Locale.ROOT);
+        for (String token : MUSIC_APPS) if (p.contains(token)) return true;
+        boolean video = p.contains("youtube") || p.contains("tizentube") || p.contains("cobalt");
+        return video && !artist.isEmpty() && durationMs >= 60_000 && durationMs <= 15 * 60_000;
+    }
+
+    private void pollMusic() {
+        Lyrics found = null;
+        if (look.lyricsOn && notificationAccess()) {
+            try {
+                android.media.session.MediaSessionManager manager =
+                        (android.media.session.MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
+                List<android.media.session.MediaController> sessions = manager == null ? null : manager.getActiveSessions(watcher());
+                for (int i = 0; sessions != null && i < sessions.size() && found == null; i++) {
+                    android.media.session.MediaController controller = sessions.get(i);
+                    android.media.session.PlaybackState state = controller.getPlaybackState();
+                    android.media.MediaMetadata meta = controller.getMetadata();
+                    if (state == null || meta == null) continue;
+                    if (state.getState() != android.media.session.PlaybackState.STATE_PLAYING
+                            && state.getState() != android.media.session.PlaybackState.STATE_BUFFERING) continue;
+                    String title = meta.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+                    String artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+                    if (artist == null) artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+                    String album = meta.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM);
+                    long duration = meta.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
+                    if (title == null || title.trim().isEmpty()) continue;
+                    artist = artist == null ? "" : artist.replaceAll("(?i)\\s*-\\s*topic$", "").trim();
+                    if (!isSong(controller.getPackageName(), artist, duration)) continue;
+                    String key = Lyrics.key(title.trim(), artist, duration);
+                    if (current != null && current.key().equals(key)) {
+                        found = current;
+                    } else {
+                        found = new Lyrics(title.trim(), artist, album == null ? "" : album.trim(), duration);
+                        found.state = look.lyricsNet ? Lyrics.SEARCHING : Lyrics.NO_INTERNET;
+                        current = found;
+                        if (look.lyricsNet) fetchLyrics(found);
+                    }
+                    found.sync(state.getPosition(), state.getLastPositionUpdateTime(), state.getPlaybackSpeed());
+                }
+            } catch (RuntimeException noAccess) {
+                found = null;
+            }
+        }
+        current = found;
+        stage.setSong(found);
+        String info = songInfo();
+        if (!info.equals(shownInfo)) {
+            shownInfo = info;
+            stage.songChanged();
+        }
+    }
+
+    private static String encode(String text) {
+        try {
+            return java.net.URLEncoder.encode(text, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException never) {
+            return "";
+        }
+    }
+
+    /** Asks LRCLIB (lrclib.net) for the time-stamped words; only artist, title, album and length are sent. */
+    private void fetchLyrics(final Lyrics wanted) {
+        net.execute(() -> {
+            String lrc = null;
+            try {
+                String q = "track_name=" + encode(wanted.title) + "&artist_name=" + encode(wanted.artist);
+                if (wanted.durationMs > 0 && !wanted.album.isEmpty()) {
+                    String body = httpGet("https://lrclib.net/api/get?" + q + "&album_name=" + encode(wanted.album)
+                            + "&duration=" + Math.round(wanted.durationMs / 1000.0), AGENT);
+                    if (body != null) lrc = new org.json.JSONObject(body).optString("syncedLyrics", "");
+                }
+                if (lrc == null || lrc.isEmpty() || "null".equals(lrc)) {
+                    lrc = null;
+                    String body = httpGet("https://lrclib.net/api/search?" + q, AGENT);
+                    org.json.JSONArray hits = body == null ? null : new org.json.JSONArray(body);
+                    for (int i = 0; hits != null && i < hits.length() && lrc == null; i++) {
+                        org.json.JSONObject hit = hits.getJSONObject(i);
+                        String synced = hit.optString("syncedLyrics", "");
+                        if (synced.isEmpty() || "null".equals(synced)) continue;
+                        double length = hit.optDouble("duration", 0);
+                        if (wanted.durationMs > 0 && length > 0 && Math.abs(length - wanted.durationMs / 1000.0) > 4) continue;
+                        lrc = synced;
+                    }
+                }
+            } catch (java.io.IOException | org.json.JSONException | RuntimeException offline) {
+                lrc = null;
+            }
+            final String result = lrc;
+            main.post(() -> {
+                if (isDestroyed() || wanted != current) return;
+                wanted.state = result != null && !result.isEmpty() && wanted.parse(result) ? Lyrics.FOUND : Lyrics.MISSING;
+                stage.setSong(wanted);
+                pollMusic();
+            });
+        });
+    }
+
+    @Override public String songInfo() {
+        if (!look.lyricsOn) return getString(R.string.st_lyr_off);
+        if (!notificationAccess()) return getString(R.string.st_lyr_noaccess);
+        if (current == null) return getString(R.string.st_lyr_idle);
+        String name = current.title + (current.artist.isEmpty() ? "" : " \u2013 " + current.artist);
+        switch (current.state) {
+            case Lyrics.FOUND: return getString(R.string.st_lyr_found, name);
+            case Lyrics.MISSING: return getString(R.string.st_lyr_missing, name);
+            case Lyrics.NO_INTERNET: return getString(R.string.st_lyr_nonet, name);
+            default: return getString(R.string.st_lyr_searching, name);
+        }
+    }
+
+    @Override public void musicChanged() {
+        current = null;
+        pollMusic();
+    }
+
+    @Override public void openNotificationAccess() {
+        final String command = "adb shell cmd notification allow_listener " + watcher().flattenToString();
+        new AlertDialog.Builder(this, R.style.LumaDialog)
+                .setTitle(R.string.st_lyrics_access)
+                .setMessage(getString(R.string.st_lyrics_dialog, command))
+                .setPositiveButton(R.string.st_lyrics_open_page, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (RuntimeException missing) {
+                        toast(getString(R.string.st_lyrics_no_page));
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .setOnDismissListener(dialog -> stage.requestFocus())
+                .show();
+    }
+
     @Override public void openNetworkSettings() { openSettingsScreen(Settings.ACTION_WIFI_SETTINGS); }
 
-    @Override public void openBluetoothSettings() { openSettingsScreen(Settings.ACTION_BLUETOOTH_SETTINGS); }
+    /**
+     * TV settings apps keep Bluetooth under "Remotes and accessories" and the general Bluetooth action often
+     * does nothing there: look for such a page in the settings apps and fall back to the general action.
+     */
+    @Override public void openBluetoothSettings() {
+        List<String[]> found = new ArrayList<>();
+        String[] packages = {"com.android.tv.settings", "com.google.android.tvsettings", "com.android.settings"};
+        for (String pkg : packages) {
+            try {
+                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(pkg, PackageManager.GET_ACTIVITIES);
+                if (info.activities == null) continue;
+                for (android.content.pm.ActivityInfo activity : info.activities) {
+                    String name = activity.name.toLowerCase(Locale.ROOT);
+                    if (!activity.exported || !activity.enabled || activity.permission != null) continue;
+                    boolean accessory = name.contains("accessor"), bluetooth = name.contains("bluetooth");
+                    if (!accessory && !bluetooth) continue;
+                    if (name.contains("add") || name.contains("pair") || name.contains("dialog") || name.contains("permission")
+                            || name.contains("request") || name.contains("picker") || name.contains("enable")) continue;
+                    found.add(new String[]{accessory ? "0" : "1", pkg, activity.name});
+                }
+            } catch (PackageManager.NameNotFoundException | RuntimeException absent) {
+                // This settings app is not on the TV.
+            }
+        }
+        java.util.Collections.sort(found, (a, b) -> a[0].compareTo(b[0]));
+        for (String[] candidate : found) {
+            try {
+                startActivity(new Intent().setClassName(candidate[1], candidate[2]).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (RuntimeException refused) {
+                // Try the next one.
+            }
+        }
+        openSettingsScreen(Settings.ACTION_BLUETOOTH_SETTINGS);
+    }
 
     @Override public String versionText() {
         try {
@@ -989,34 +1274,146 @@ public final class StageActivity extends Activity implements StageView.Host {
         return R.string.st_wx_rain;
     }
 
-    /** Current weather for Reutlingen from open-meteo.com (no key, only temperature and weather code). */
-    @Override public void refreshWeather() {
-        long now = System.currentTimeMillis();
-        if (!weatherText.isEmpty() && now - weatherAt < 15 * 60 * 1000L) return;
+    private static String httpGet(String url, String agent) throws java.io.IOException {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        c.setRequestProperty("User-Agent", agent == null ? "JukeTV" : agent);
+        try {
+            return c.getResponseCode() == 200 ? readAll(c.getInputStream()) : null;
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    @Override public void refreshWeather() { loadWeather(false); }
+
+    @Override public void refreshWeatherNow() { loadWeather(true); }
+
+    /** Switching between automatic and by hand: forget the found place and look again. */
+    @Override public void weatherAutoChanged() {
+        if (look.weatherAuto) look.setWeatherPlace("", "", "");
+        getSharedPreferences("luma_home", MODE_PRIVATE).edit().putLong("stage_weather_auto_at", 0).commit();
+        weatherText = "";
+        loadWeather(true);
+    }
+
+    /**
+     * Current weather from open-meteo.com (no key, only temperature and weather code). The place is found
+     * by the internet address (ipwho.is, once a day) or is the city picked by hand; Reutlingen is the fallback.
+     */
+    private void loadWeather(boolean force) {
+        final long now = System.currentTimeMillis();
+        if (!force && !weatherText.isEmpty() && now - weatherAt < 15 * 60 * 1000L) return;
         weatherAt = now;
-        worker.execute(() -> {
+        final boolean auto = look.weatherAuto;
+        final String savedCity = look.weatherCity, savedLat = look.weatherLat, savedLon = look.weatherLon;
+        final android.content.SharedPreferences shared = getSharedPreferences("luma_home", MODE_PRIVATE);
+        final long placeAt = shared.getLong("stage_weather_auto_at", 0);
+        net.execute(() -> {
+            String city = savedCity, lat = savedLat, lon = savedLon;
+            boolean located = false;
+            if (auto && (lat.isEmpty() || now - placeAt > 24L * 60 * 60 * 1000)) {
+                try {
+                    String body = httpGet("https://ipwho.is/", null);
+                    if (body != null) {
+                        org.json.JSONObject json = new org.json.JSONObject(body);
+                        if (json.optBoolean("success", false) && json.has("latitude") && json.has("longitude")) {
+                            city = json.optString("city", "");
+                            lat = String.valueOf(json.getDouble("latitude"));
+                            lon = String.valueOf(json.getDouble("longitude"));
+                            located = true;
+                        }
+                    }
+                } catch (java.io.IOException | org.json.JSONException | RuntimeException offline) {
+                    // Keep the place we had.
+                }
+            }
+            if (lat.isEmpty() || lon.isEmpty()) {
+                lat = "48.49";
+                lon = "9.21";
+                city = city.isEmpty() ? "Reutlingen" : city;
+            }
             String text = "";
             try {
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
-                        "https://api.open-meteo.com/v1/forecast?latitude=48.49&longitude=9.21&current=temperature_2m,weather_code")
-                        .openConnection();
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(8000);
-                if (c.getResponseCode() == 200) {
-                    org.json.JSONObject current = new org.json.JSONObject(readAll(c.getInputStream())).getJSONObject("current");
+                String body = httpGet("https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
+                        + "&current=temperature_2m,weather_code", null);
+                if (body != null) {
+                    org.json.JSONObject current = new org.json.JSONObject(body).getJSONObject("current");
                     long temp = Math.round(current.getDouble("temperature_2m"));
                     text = temp + " \u00b0C \u00b7 " + getString(weatherWord(current.getInt("weather_code")));
                 }
             } catch (java.io.IOException | org.json.JSONException | RuntimeException offline) {
                 text = "";
             }
-            final String result = text;
+            final String result = text, foundCity = city, foundLat = lat, foundLon = lon;
+            final boolean save = located;
             main.post(() -> {
                 if (isDestroyed()) return;
+                if (save && look.weatherAuto) {
+                    look.setWeatherPlace(foundCity, foundLat, foundLon);
+                    shared.edit().putLong("stage_weather_auto_at", now).commit();
+                }
                 if (result.isEmpty()) weatherAt = 0; else weatherText = result;
                 stage.nameChanged();
             });
         });
+    }
+
+    /** Asks for a city, looks it up (open-meteo.com geocoding) and lets the person choose one of the hits. */
+    @Override public void searchCity() {
+        promptText(getString(R.string.st_weather_city_title), "", name -> {
+            if (name.isEmpty()) return;
+            String language = getResources().getConfiguration().getLocales().get(0).getLanguage();
+            final String lang = "de".equals(language) || "ru".equals(language) ? language : "en";
+            net.execute(() -> {
+                final List<String[]> hits = new ArrayList<>();
+                try {
+                    String body = httpGet("https://geocoding-api.open-meteo.com/v1/search?name=" + encode(name)
+                            + "&count=6&format=json&language=" + lang, null);
+                    org.json.JSONArray results = body == null ? null : new org.json.JSONObject(body).optJSONArray("results");
+                    for (int i = 0; results != null && i < results.length(); i++) {
+                        org.json.JSONObject hit = results.getJSONObject(i);
+                        String city = hit.optString("name", "");
+                        String region = hit.optString("admin1", ""), country = hit.optString("country", "");
+                        if (city.isEmpty() || !hit.has("latitude") || !hit.has("longitude")) continue;
+                        hits.add(new String[]{city + (region.isEmpty() ? "" : ", " + region) + (country.isEmpty() ? "" : ", " + country),
+                                city, String.valueOf(hit.getDouble("latitude")), String.valueOf(hit.getDouble("longitude"))});
+                    }
+                } catch (java.io.IOException | org.json.JSONException | RuntimeException offline) {
+                    hits.clear();
+                }
+                main.post(() -> {
+                    if (isDestroyed()) return;
+                    if (hits.isEmpty()) {
+                        toast(getString(R.string.st_weather_nomatch));
+                        return;
+                    }
+                    String[] labels = new String[hits.size()];
+                    for (int i = 0; i < labels.length; i++) labels[i] = hits.get(i)[0];
+                    choose(getString(R.string.st_weather_city_title), labels, -1, which -> {
+                        String[] hit = hits.get(which);
+                        look.setWeatherAuto(false);
+                        look.setWeatherPlace(hit[1], hit[2], hit[3]);
+                        weatherText = "";
+                        loadWeather(true);
+                        stage.nameChanged();
+                    });
+                });
+            });
+        });
+    }
+
+    @Override public void choose(String title, String[] items, int checked, java.util.function.IntConsumer result) {
+        new AlertDialog.Builder(this, R.style.LumaDialog)
+                .setTitle(title)
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    result.accept(which);
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .setOnDismissListener(dialog -> stage.requestFocus())
+                .show();
     }
 
     // ------------------------------------------------------------------ dialogs, updates, backup
@@ -1043,40 +1440,17 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
     };
 
-    @Override public void promptText(String title, String initial, java.util.function.Consumer<String> result) {
+    private void promptText(String title, String initial, java.util.function.Consumer<String> result) {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
         input.setText(initial);
         input.setSelection(input.getText().length());
         new AlertDialog.Builder(this, R.style.LumaDialog)
                 .setTitle(title)
                 .setView(input)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> result.accept(input.getText().toString().trim()))
-                .setNegativeButton(R.string.cancel, null)
-                .setOnDismissListener(dialog -> stage.requestFocus())
-                .show();
-    }
-
-    @Override public void chooseApps(String title, List<HomeItem> apps, List<String> checkedKeys,
-                                     java.util.function.Consumer<List<String>> result) {
-        final List<HomeItem> sorted = new ArrayList<>(apps);
-        java.util.Collections.sort(sorted, (a, b) -> a.label.compareToIgnoreCase(b.label));
-        final String[] names = new String[sorted.size()];
-        final boolean[] checked = new boolean[sorted.size()];
-        for (int i = 0; i < sorted.size(); i++) {
-            names[i] = sorted.get(i).label;
-            checked[i] = checkedKeys.contains(sorted.get(i).key);
-        }
-        new AlertDialog.Builder(this, R.style.LumaDialog)
-                .setTitle(title)
-                .setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                    List<String> keys = new ArrayList<>();
-                    for (int i = 0; i < sorted.size(); i++) if (checked[i]) keys.add(sorted.get(i).key);
-                    result.accept(keys);
-                })
                 .setNegativeButton(R.string.cancel, null)
                 .setOnDismissListener(dialog -> stage.requestFocus())
                 .show();
@@ -1117,7 +1491,7 @@ public final class StageActivity extends Activity implements StageView.Host {
     @Override public void checkUpdate(final boolean manual) {
         updateText = getString(R.string.st_update_checking);
         stage.nameChanged();
-        worker.execute(() -> {
+        net.execute(() -> {
             String tag = null, url = null;
             int problem = 0; // 0 fine, 1 no release, 2 offline
             try {
@@ -1183,7 +1557,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         final String url = updateUrl;
         if (url == null) return;
         toast(getString(R.string.st_update_downloading));
-        worker.execute(() -> {
+        net.execute(() -> {
             try {
                 android.content.pm.PackageInstaller installer = getPackageManager().getPackageInstaller();
                 int id = installer.createSession(new android.content.pm.PackageInstaller.SessionParams(

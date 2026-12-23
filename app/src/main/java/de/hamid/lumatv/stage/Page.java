@@ -64,6 +64,10 @@ final class Page {
     float width = 640;
     String hint;
     String footnote;
+    /** Title and text blocks in two columns (licences). */
+    List<String[]> cards;
+    /** Plain log lines (diagnosis). */
+    List<String> lines;
 
     Page(int id, String back, String title, boolean preview) {
         this.id = id;
