@@ -4,11 +4,11 @@ android {
     namespace 'de.hamid.lumatv'
     compileSdk 34
     defaultConfig {
-        applicationId 'de.horizonhome.tv'
+        applicationId 'de.juketv'
         minSdk 28
         targetSdk 34
-        versionCode 15
-        versionName '0.14.0-juke'
+        versionCode 16
+        versionName '0.15.0-juke'
     }
     flavorDimensions 'entry'
     productFlavors {
@@ -21,8 +21,23 @@ android {
             dimension 'entry'
             manifestPlaceholders = [appLabel: 'Juke TV']
         }
+        // For Google Play: home app without own updater, brand logos and lyrics (see src/play).
+        play {
+            dimension 'entry'
+            manifestPlaceholders = [appLabel: 'Juke TV']
+        }
     }
+    // The secret Play upload key never lives in the repository; the workflow passes it in.
+    def uploadKey = System.getenv('JUKE_KEYSTORE')
     signingConfigs {
+        if (uploadKey) {
+            upload {
+                storeFile file(uploadKey)
+                storePassword System.getenv('JUKE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('JUKE_KEY_ALIAS')
+                keyPassword System.getenv('JUKE_KEY_PASSWORD')
+            }
+        }
         // Same key on every build, so a new APK installs over the old one and keeps its settings.
         debug {
             storeFile file('horizon-debug.keystore')
@@ -32,7 +47,10 @@ android {
         }
     }
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (uploadKey) signingConfig signingConfigs.upload
+        }
     }
     androidResources {
         // Variable fonts are opened directly from assets.

@@ -493,4 +493,17 @@
     <string name="tour_sample_prev">Предыдущая строка мелко сверху</string>
     <string name="tour_sample_cur">Так текст идёт вместе с музыкой</string>
     <string name="tour_sample_next">а следующая строка идёт ниже</string>
+    <!-- Update 13 -->
+    <string name="st_tv_only">Juke TV работает только на Android TV и Google TV.</string>
+    <string name="st_diag_now">Сейчас подключено: %1$s</string>
+    <string name="st_lyr_diag">Текст для %1$s: %2$s</string>
+    <string name="st_lyr_untimed">%1$s · текст без меток времени (примерно)</string>
+    <string name="st_lyr_offline">%1$s · нет связи с lrclib.net</string>
+    <string name="st_lyr_h_nonet">Загрузка текстов выключена (настройки → Тексты песен)</string>
+    <string name="st_lyr_h_search">Поиск текста…</string>
+    <string name="st_lyr_h_offline">Нет связи</string>
+    <string name="st_lyr_h_missing">Текст не найден</string>
+    <string name="st_test_popup">Показать тестовое уведомление</string>
+    <string name="st_backup_title">Резервная копия</string>
+    <string name="st_classic_photo">Фото как в новом виде</string>
 </resources>

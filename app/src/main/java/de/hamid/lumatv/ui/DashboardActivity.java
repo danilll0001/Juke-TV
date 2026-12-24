@@ -101,6 +101,13 @@ public final class DashboardActivity extends Activity {
     private Typeface mincho;
     private String paintedWallpaper;
     private ImageView networkButton;
+    /** Accent and glass of the new view; the screen is rebuilt when they change. */
+    private int accent;
+    private boolean clear;
+    private boolean showsNetIcon;
+    private TextView lyric;
+    private de.hamid.lumatv.stage.Music music;
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
     private TextClock clock;
     private TextClock amPm;
 
@@ -176,6 +183,11 @@ public final class DashboardActivity extends Activity {
         recents = new RecentStore(prefs);
         network = new NetworkStatus(this);
         mincho = loadMincho();
+        accent = de.hamid.lumatv.stage.Shared.accent(this);
+        clear = de.hamid.lumatv.stage.Shared.clear(this);
+        TileView.ringColor = accent != 0 ? accent : Palette.IVORY;
+        TileView.glass = clear;
+        music = new de.hamid.lumatv.stage.Music(this, main, net, this::showSong, line -> { });
         if (state != null) pendingFocusKey = state.getString(STATE_FOCUS);
         setContentView(buildPage());
         paintWallpaper();
@@ -201,6 +213,14 @@ public final class DashboardActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (accent != de.hamid.lumatv.stage.Shared.accent(this) || clear != de.hamid.lumatv.stage.Shared.clear(this)
+                || showsNetIcon != de.hamid.lumatv.stage.Shared.netIcon(this)) {
+            recreate();
+            return;
+        }
+        paintWallpaper();
+        main.removeCallbacks(musicTick);
+        musicTick.run();
         applyClockMode();
         updateGreeting();
         if (catalogDirty) {
@@ -213,6 +233,7 @@ public final class DashboardActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         main.removeCallbacks(greetingTick);
+        main.removeCallbacks(musicTick);
         super.onPause();
     }
 
@@ -224,6 +245,8 @@ public final class DashboardActivity extends Activity {
     @Override protected void onDestroy() {
         dismissDialog();
         unregisterReceiver(packageReceiver);
+        music.close();
+        net.shutdownNow();
         worker.shutdownNow();
         painter.shutdownNow();
         main.removeCallbacksAndMessages(null);
@@ -279,14 +302,14 @@ public final class DashboardActivity extends Activity {
 
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
-        greeting = text("", 18, Palette.IVORY_SOFT, null);
+        greeting = text("", 18, ink(Palette.IVORY_SOFT), null);
         greeting.setTypeface(mincho);
         hero.addView(greeting, wrap());
         LinearLayout timeLine = new LinearLayout(this);
         timeLine.setOrientation(LinearLayout.HORIZONTAL);
         timeLine.setBaselineAligned(true);
         clock = new TextClock(this);
-        styleText(clock, 62, Palette.IVORY, null);
+        styleText(clock, 62, ink(Palette.IVORY), null);
         clock.setTypeface(mincho);
         clock.setFontFeatureSettings("lnum, tnum");
         clock.setIncludeFontPadding(false);
@@ -311,6 +334,15 @@ public final class DashboardActivity extends Activity {
         LinearLayout.LayoutParams dateLp = wrap();
         dateLp.topMargin = dp(6);
         hero.addView(date, dateLp);
+        lyric = text("", 16, ink(Palette.IVORY_SOFT), null);
+        lyric.setTypeface(mincho);
+        lyric.setMaxLines(2);
+        lyric.setMaxWidth(dp(520));
+        lyric.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        lyric.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lyricLp = wrap();
+        lyricLp.topMargin = dp(6);
+        hero.addView(lyric, lyricLp);
         header.addView(hero, wrap());
 
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -327,7 +359,10 @@ public final class DashboardActivity extends Activity {
         ImageView inputs = shortcut(R.drawable.ic_inputs, getString(R.string.shortcut_inputs), v -> showInputs());
         networkButton = shortcut(R.drawable.ic_wifi, getString(R.string.network_wifi), v -> openSettings(Settings.ACTION_WIFI_SETTINGS));
         ImageView settings = shortcut(R.drawable.ic_settings, getString(R.string.shortcut_settings), v -> showSettingsMenu());
-        for (ImageView button : new ImageView[]{inputs, networkButton, settings}) {
+        // Without the network icon it is left out of the row, so the focus never hunts for a hidden button.
+        showsNetIcon = de.hamid.lumatv.stage.Shared.netIcon(this);
+        ImageView[] shortcuts = showsNetIcon ? new ImageView[]{inputs, networkButton, settings} : new ImageView[]{inputs, settings};
+        for (ImageView button : shortcuts) {
             positions.put(button, new int[]{0, headerRow.items.size()});
             headerRow.items.add(button);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
@@ -339,6 +374,23 @@ public final class DashboardActivity extends Activity {
         header.addView(status, statusLp);
         return header;
     }
+
+    private final Runnable musicTick = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            music.poll();
+            main.postDelayed(this, 1000);
+        }
+    };
+
+    private void showSong() {
+        if (lyric == null) return;
+        String head = music.headline();
+        lyric.setVisibility(head == null ? View.GONE : View.VISIBLE);
+        if (head != null) lyric.setText(head + "\n" + music.line());
+    }
+
+    private int ink(int fallback) { return accent != 0 ? accent : fallback; }
 
     private Typeface loadMincho() {
         try {
@@ -375,15 +427,22 @@ public final class DashboardActivity extends Activity {
         }
     }
 
+    private boolean drawnWallpaper() {
+        return getSharedPreferences("luma_home", MODE_PRIVATE).getBoolean("classic_drawn_wallpaper", false);
+    }
+
     private void paintWallpaper() {
-        String id = Wallpapers.normalize(config.wallpaper());
+        final String drawn = Wallpapers.normalize(config.wallpaper());
+        final boolean photo = !drawnWallpaper();
+        String id = photo ? "photo:" + de.hamid.lumatv.stage.Shared.photoKey(this) : drawn;
         if (id.equals(paintedWallpaper) || painter.isShutdown()) return;
         paintedWallpaper = id;
         int width = getResources().getDisplayMetrics().widthPixels;
         int height = getResources().getDisplayMetrics().heightPixels;
         Context app = getApplicationContext();
         painter.execute(() -> {
-            Bitmap bitmap = Wallpapers.render(app, id, width, height);
+            Bitmap picture = photo ? de.hamid.lumatv.stage.Shared.photo(app) : null;
+            Bitmap bitmap = picture != null ? picture : Wallpapers.render(app, drawn, width, height);
             runOnUiThread(() -> {
                 if (isDestroyed() || bitmap == null || !id.equals(paintedWallpaper)) return;
                 getWindow().setBackgroundDrawable(new BitmapDrawable(getResources(), bitmap));
@@ -398,7 +457,7 @@ public final class DashboardActivity extends Activity {
         StateListDrawable background = new StateListDrawable();
         GradientDrawable focused = new GradientDrawable();
         focused.setShape(GradientDrawable.OVAL);
-        focused.setColor(Palette.IVORY);
+        focused.setColor(ink(Palette.IVORY));
         background.addState(new int[]{android.R.attr.state_focused}, focused);
         background.addState(new int[]{}, new ColorDrawable(0x00000000));
         button.setBackground(background);
@@ -559,7 +618,7 @@ public final class DashboardActivity extends Activity {
         section.setClipChildren(false);
         section.setClipToPadding(false);
 
-        TextView title = text(row.title, 16, Palette.IVORY_SOFT, "sans-serif-medium");
+        TextView title = text(row.title, 16, ink(Palette.IVORY_SOFT), "sans-serif-medium");
         title.setPadding(dp(EDGE_DP), 0, dp(EDGE_DP), dp(2));
         title.setAccessibilityHeading(true);
 
@@ -1067,16 +1126,18 @@ public final class DashboardActivity extends Activity {
     private void chooseWallpaper() {
         dismissDialog();
         String current = Wallpapers.normalize(config.wallpaper());
-        String[] names = new String[Wallpapers.IDS.length];
+        String[] names = new String[Wallpapers.IDS.length + 1];
+        names[0] = getString(R.string.st_classic_photo);
         int checked = 0;
-        for (int i = 0; i < names.length; i++) {
-            names[i] = getString(Wallpapers.title(Wallpapers.IDS[i]));
-            if (Wallpapers.IDS[i].equals(current)) checked = i;
+        for (int i = 0; i < Wallpapers.IDS.length; i++) {
+            names[i + 1] = getString(Wallpapers.title(Wallpapers.IDS[i]));
+            if (drawnWallpaper() && Wallpapers.IDS[i].equals(current)) checked = i + 1;
         }
         dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.wallpaper_title)
                 .setSingleChoiceItems(names, checked, (d, which) -> {
-                    config.setWallpaper(Wallpapers.IDS[which]);
+                    getSharedPreferences("luma_home", MODE_PRIVATE).edit().putBoolean("classic_drawn_wallpaper", which > 0).apply();
+                    if (which > 0) config.setWallpaper(Wallpapers.IDS[which - 1]);
                     paintWallpaper();
                     d.dismiss();
                 })

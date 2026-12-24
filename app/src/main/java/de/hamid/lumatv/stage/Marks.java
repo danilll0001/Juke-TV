@@ -182,6 +182,11 @@ final class Marks {
         }
     }
 
+    private static final String BRAND_IDS = " crunchyroll dazn disneyplus googleplay jellyfin kodi netflix playstation plex primevideo rtl spotify stremio twitch vlcmediaplayer youtube ";
+
+    /** A company logo; the Google Play build leaves those out and shows the apps' own icons. */
+    static boolean isBrand(String id) { return id != null && !id.isEmpty() && BRAND_IDS.contains(" " + id + " "); }
+
     static boolean has(String id) { return id != null && DRAWABLE.containsKey(id); }
 
     /** Sorted ids of every bundled mark, for the "change icon" list. */

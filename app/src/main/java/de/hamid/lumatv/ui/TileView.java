@@ -32,6 +32,10 @@ final class TileView extends LinearLayout {
     static final int CARD_HEIGHT_DP = 99;
     static final int RING_GAP_DP = 5;
 
+    /** Set by the dashboard from the settings of the new view. */
+    static int ringColor = Palette.IVORY;
+    static boolean glass;
+
     final String rowId;
     final String itemKey;
     final int kind;
@@ -71,7 +75,7 @@ final class TileView extends LinearLayout {
         GradientDrawable ringOn = new GradientDrawable();
         ringOn.setCornerRadius(cardRadius + gap);
         ringOn.setColor(0x00000000);
-        ringOn.setStroke(Math.round(2.5f * density), Palette.IVORY);
+        ringOn.setStroke(Math.round(2.5f * density), ringColor);
         ring.addState(new int[]{android.R.attr.state_focused}, ringOn);
         ring.addState(new int[]{}, new ColorDrawable(0x00000000));
         frame.setBackground(ring);
@@ -91,9 +95,9 @@ final class TileView extends LinearLayout {
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         } else {
             GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{Palette.INK_CARD, Palette.INK_CARD_END});
+                    glass ? new int[]{0x40FFFFFF, 0x1AFFFFFF} : new int[]{Palette.INK_CARD, Palette.INK_CARD_END});
             base.setCornerRadius(cardRadius);
-            base.setStroke(Math.max(1, Math.round(density)), 0x26EDE6D3);
+            base.setStroke(Math.max(1, Math.round(density)), glass ? 0x66FFFFFF : 0x26EDE6D3);
             card.setBackground(base);
             LinearLayout content = new LinearLayout(context);
             content.setOrientation(VERTICAL);

@@ -501,4 +501,17 @@
     <string name="tour_sample_prev">Die Zeile davor steht klein darüber</string>
     <string name="tour_sample_cur">So läuft der Text mit der Musik mit</string>
     <string name="tour_sample_next">und die nächste Zeile folgt darunter</string>
+    <!-- Update 13 -->
+    <string name="st_tv_only">Juke TV läuft nur auf Android TV und Google TV.</string>
+    <string name="st_diag_now">Jetzt angeschlossen: %1$s</string>
+    <string name="st_lyr_diag">Songtext für %1$s: %2$s</string>
+    <string name="st_lyr_untimed">%1$s · Text ohne Zeitmarken (ungefähr)</string>
+    <string name="st_lyr_offline">%1$s · keine Verbindung zu lrclib.net</string>
+    <string name="st_lyr_h_nonet">Textladen ist aus (Einstellungen → Songtexte)</string>
+    <string name="st_lyr_h_search">Text wird gesucht…</string>
+    <string name="st_lyr_h_offline">Keine Verbindung</string>
+    <string name="st_lyr_h_missing">Kein Text gefunden</string>
+    <string name="st_test_popup">Testhinweis zeigen</string>
+    <string name="st_backup_title">Sicherung</string>
+    <string name="st_classic_photo">Foto wie in der neuen Ansicht</string>
 </resources>

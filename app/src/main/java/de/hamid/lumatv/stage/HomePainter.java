@@ -420,7 +420,8 @@ final class HomePainter {
         opacity *= edge;
         int save = c.save();
         if (scale != 1f) c.scale(scale, scale, left + geom.tw / 2, top + geom.th / 2);
-        int color = Color2.fade(ink, opacity);
+        // With an accent the names keep their full colour; faded accents looked almost white.
+        int color = Color2.fade(ink, f.look.accentOn() ? edge : opacity);
         int logo = Color2.fade(logoInk(f), opacity);
         if (!Look.SHOW_TEXT.equals(apps)) {
             float bx, by, bw, bh, size;
@@ -550,7 +551,7 @@ final class HomePainter {
         }
         opacity *= fade;
         if (opacity <= 0.01f) return;
-        int color = Color2.fade(ink, opacity);
+        int color = Color2.fade(ink, f.look.accentOn() ? Math.max(opacity, fade) : opacity);
         int save = c.save();
         if (scale != 1) c.scale(scale, scale, 112 + 28, y + 64);
         String apps = f.look.apps;

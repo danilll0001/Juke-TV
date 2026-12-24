@@ -79,6 +79,8 @@ public final class StageView extends View {
         void weatherAutoChanged();
         /** Lyrics were switched on or off, or the internet source changed. */
         void musicChanged();
+        /** Shows a sample device card (to check that notices are visible). */
+        void testPopup();
         /** Looks for a newer release on GitHub. */
         void checkUpdate(boolean manual);
         /** Downloads the newer release and starts the system installer. */
@@ -571,6 +573,8 @@ public final class StageView extends View {
     }
 
     private void goStep(int step) {
+        // The Play build has no lyrics, so its introduction skips that step.
+        if (step == T_LYRICS && storeBuild()) step += step > tourStep ? 1 : -1;
         tourStep = Math.max(0, Math.min(TOUR_STEPS - 1, step));
         tourAt = SystemClock.uptimeMillis();
         tourBlipAt = 0;
@@ -910,6 +914,8 @@ public final class StageView extends View {
     // ------------------------------------------------------------------ device popup
 
     /** A card in the top right corner ("USB connected"), open with the red button or OK. */
+    private boolean storeBuild() { return getResources().getBoolean(R.bool.store_build); }
+
     public void showPopup(String glyph, String title, String sub, Runnable action) {
         popupGlyph = glyph;
         popupTitle = title;
@@ -1424,13 +1430,18 @@ public final class StageView extends View {
         }
         f.emptyText = s(R.string.st_home_empty);
         f.netGlyph = netGlyph();
-        if (look.lyricsOn && song != null) {
+        if (look.lyricsOn && song != null && !storeBuild()) {
             if (look.lyricsTitle) f.lyricTitle = "\u266a " + song.title + (song.artist.isEmpty() ? "" : " \u2013 " + song.artist);
             if (song.hasLines()) {
                 int i = song.index();
                 f.lyricCur = i < 0 ? "\u266a" : song.line(i).isEmpty() ? "\u266a" : song.line(i);
                 f.lyricPrev = song.line(i - 1);
                 f.lyricNext = song.line(i + 1);
+            } else {
+                int why = song.state == Lyrics.NO_INTERNET ? R.string.st_lyr_h_nonet
+                        : song.state == Lyrics.SEARCHING ? R.string.st_lyr_h_search
+                        : song.state == Lyrics.OFFLINE ? R.string.st_lyr_h_offline : R.string.st_lyr_h_missing;
+                f.lyricTitle = (f.lyricTitle == null ? "\u266a" : f.lyricTitle) + " \u00b7 " + s(why);
             }
         }
         return f;
@@ -1720,7 +1731,11 @@ public final class StageView extends View {
                         R.string.st_cat_home, R.string.st_cat_lyrics, R.string.st_cat_devices, R.string.st_cat_network,
                         R.string.st_cat_fx, R.string.st_update_title, R.string.st_cat_about};
                 int[] targets = {S_GENERAL, S_DISPLAY, S_BACKGROUND, S_HOMEHUB, S_LYRICS, S_INPUTS, S_NET, S_FX, S_UPDATE, S_ABOUT};
-                for (int i = 0; i < titles.length; i++) link(sec, s(titles[i]), targets[i]);
+                for (int i = 0; i < titles.length; i++) {
+                    if (storeBuild() && targets[i] == S_LYRICS) continue;
+                    String title = storeBuild() && targets[i] == S_UPDATE ? s(R.string.st_backup_title) : s(titles[i]);
+                    link(sec, title, targets[i]);
+                }
                 p.hint = s(R.string.st_hint_open);
                 break;
             }
@@ -1861,6 +1876,7 @@ public final class StageView extends View {
                 name.enabled = false;
                 link(sec, s(R.string.st_licenses), S_LICENSES);
                 link(sec, s(R.string.st_diag), S_DIAG);
+                sec.add(new Page.Opt(s(R.string.st_test_popup), host::testPopup));
                 p.footnote = s(R.string.st_credits);
                 p.hint = s(R.string.st_hint_select);
                 break;
@@ -1945,18 +1961,20 @@ public final class StageView extends View {
                 break;
             }
             case S_UPDATE: {
-                p = new Page(screen, s(R.string.st_settings), s(R.string.st_update_title), false);
+                p = new Page(screen, s(R.string.st_settings), s(storeBuild() ? R.string.st_backup_title : R.string.st_update_title), false);
                 p.width = 1400;
                 p.top = 212;
                 p.rowHeight = 76;
                 p.descHeight = 100;
                 p.sectionGap = 24;
-                toggleSection(p, s(R.string.st_update_auto), look.autoUpdate, v -> look.setAutoUpdate(v));
+                if (!storeBuild()) toggleSection(p, s(R.string.st_update_auto), look.autoUpdate, v -> look.setAutoUpdate(v));
                 Page.Section sec = p.section(null, false);
-                Page.Opt check = sec.add(new Page.Opt(s(R.string.st_update_check), () -> host.checkUpdate(true)));
-                check.description = host.updateStatus();
-                Page.Opt install = sec.add(new Page.Opt(s(R.string.st_update_install), host::installUpdate));
-                install.enabled = host.updateReady();
+                if (!storeBuild()) {
+                    Page.Opt check = sec.add(new Page.Opt(s(R.string.st_update_check), () -> host.checkUpdate(true)));
+                    check.description = host.updateStatus();
+                    Page.Opt install = sec.add(new Page.Opt(s(R.string.st_update_install), host::installUpdate));
+                    install.enabled = host.updateReady();
+                }
                 sec.add(new Page.Opt(s(R.string.st_backup_export), host::exportSettings));
                 sec.add(new Page.Opt(s(R.string.st_backup_import), host::importSettings));
                 p.hint = s(R.string.st_hint_apply);

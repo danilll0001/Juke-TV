@@ -6,6 +6,7 @@
     <color name="luma_panel">#FF1C1D33</color>
 
     <bool name="is_home_variant">false</bool>
+    <bool name="store_build">false</bool>
 
     <style name="LumaTheme" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@color/luma_ink</item>

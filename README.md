@@ -48,7 +48,7 @@ Du brauchst ADB (Android Platform Tools) und am Fernseher aktiviertes USB- oder 
    ```sh
    adb connect <IP-des-Fernsehers>:5555
    adb install luma-tv-0.3.0-home.apk
-   adb shell cmd package set-home-activity --user 0 de.horizonhome.tv/de.hamid.lumatv.stage.StageActivity
+   adb shell cmd package set-home-activity --user 0 de.juketv/de.hamid.lumatv.stage.StageActivity
    ```
 3. Home-Taste drücken.
 
@@ -82,8 +82,8 @@ JDK 17, Android SDK Platform 34. Gradle 8.9 und AGP 8.7.3 sind fest eingestellt.
 
 | Variante | Paket | Zweck |
 |---|---|---|
-| `home` | `de.horizonhome.tv` | Startbildschirm mit Home-Filter |
-| `preview` | `de.horizonhome.tv.preview` | normale App zum Testen |
+| `home` | `de.juketv` | Startbildschirm mit Home-Filter |
+| `preview` | `de.juketv.preview` | normale App zum Testen |
 
 ## Projektaufbau
 
@@ -145,3 +145,10 @@ It needs no internet permission and stores everything locally. Install the APK f
 ### Datenschutz in Kürze
 
 Juke TV sendet nur dann Daten ins Internet, wenn die jeweilige Funktion benutzt wird: Wetter (api.open-meteo.com, geocoding-api.open-meteo.com; Ortsfindung über ipwho.is), Updates (api.github.com) und, nur auf Wunsch, Songtexte (lrclib.net: Künstler, Titel, Album, Länge). Es gibt keine Konten, keine Werbung und keine Nutzungsstatistik.
+
+## Update 13 (0.15.0-juke)
+
+- Neuer Paketname `de.juketv` (Vorschau: `de.juketv.preview`). Die App installiert sich neu neben der alten.
+- Behoben: Geräte-Hinweis, Bluetooth-Kachel, Akzentfarbe der App-Namen, Songtext-Suche.
+- Klassische Ansicht folgt jetzt Akzentfarbe, Clear, Netzwerk-Symbol und dem Foto der neuen Ansicht und zeigt laufende Songtexte.
+- Nur Android TV und Google TV. Neue Variante `play` für Google Play, siehe docs/play-store.md und PRIVACY.md.

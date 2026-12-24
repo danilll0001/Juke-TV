@@ -420,7 +420,7 @@ final class SheetPainter {
             }
             marks.item(c, item, x + 100, y + 30, 120, 72, 58, Color2.fade(ink, markOpacity), true, mono);
             c.restoreToCount(ms);
-            TextPaint p = g.font(type.manrope(500), 34, -.6f / 34, ink);
+            TextPaint p = g.font(type.manrope(500), 34, -.6f / 34, look.accentOn() ? look.accentColor(false) : ink);
             p.setTextAlign(Paint.Align.CENTER);
             c.drawText(g.ellipsize(item.label, 296), x + 160, g.baseline(p, y + 114, 44), p);
             p.setTextAlign(Paint.Align.LEFT);

@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * Everything stays in memory; nothing about the music is stored on the device.
  */
 final class Lyrics {
-    static final int SEARCHING = 0, FOUND = 1, MISSING = 2, NO_INTERNET = 3;
+    static final int SEARCHING = 0, FOUND = 1, MISSING = 2, NO_INTERNET = 3, UNTIMED = 4, OFFLINE = 5;
     /** Lines appear a moment early, so the eye has them when they are sung. */
     private static final long LEAD_MS = 300;
     private static final Pattern STAMP = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
@@ -19,6 +19,8 @@ final class Lyrics {
     final String title, artist, album;
     final long durationMs;
     int state = SEARCHING;
+    /** When to ask again after the server could not be reached. */
+    long retryAt;
     private long position, updatedAt;
     private float speed = 1f;
     private long[] times = new long[0];
@@ -36,6 +38,20 @@ final class Lyrics {
     }
 
     String key() { return key(title, artist, durationMs); }
+
+    /** Words without time stamps: spread them evenly over the song, a rough but readable guide. */
+    boolean spread(String plain) {
+        if (durationMs < 30_000) return false;
+        List<String> texts = new ArrayList<>();
+        for (String raw : plain.split("\\r?\\n")) if (!raw.trim().isEmpty()) texts.add(raw.trim());
+        if (texts.isEmpty()) return false;
+        long start = durationMs / 12, span = durationMs - start - durationMs / 12;
+        long[] newTimes = new long[texts.size()];
+        for (int i = 0; i < newTimes.length; i++) newTimes[i] = start + span * i / newTimes.length;
+        times = newTimes;
+        lines = texts.toArray(new String[0]);
+        return true;
+    }
 
     /** Position reported by the session at {@code at} (elapsed realtime). */
     void sync(long position, long at, float speed) {

@@ -502,4 +502,17 @@
     <string name="tour_sample_prev">The line before sits small above</string>
     <string name="tour_sample_cur">This is how the words follow the music</string>
     <string name="tour_sample_next">and the next line follows below</string>
+    <!-- Update 13 -->
+    <string name="st_tv_only">Juke TV only runs on Android TV and Google TV.</string>
+    <string name="st_diag_now">Connected now: %1$s</string>
+    <string name="st_lyr_diag">Lyrics for %1$s: %2$s</string>
+    <string name="st_lyr_untimed">%1$s · words without time stamps (approximate)</string>
+    <string name="st_lyr_offline">%1$s · cannot reach lrclib.net</string>
+    <string name="st_lyr_h_nonet">Loading lyrics is off (Settings → Lyrics)</string>
+    <string name="st_lyr_h_search">Looking for the words…</string>
+    <string name="st_lyr_h_offline">No connection</string>
+    <string name="st_lyr_h_missing">No words found</string>
+    <string name="st_test_popup">Show a test notice</string>
+    <string name="st_backup_title">Backup</string>
+    <string name="st_classic_photo">Photo as in the new view</string>
 </resources>

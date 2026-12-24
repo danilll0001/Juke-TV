@@ -4,7 +4,6 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
@@ -132,10 +131,24 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (!onTelevision()) {
+            // Android TV and Google TV only: say so and step aside (the home variant opens the home choice).
+            toast(getString(R.string.st_tv_only));
+            if (getResources().getBoolean(R.bool.is_home_variant)) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (RuntimeException missing) {
+                    // Nothing more to do.
+                }
+            }
+            finish();
+            return;
+        }
         homeVariant = getResources().getBoolean(R.bool.is_home_variant);
         android.content.SharedPreferences prefs = getSharedPreferences("luma_home", MODE_PRIVATE);
         look = new Look(prefs);
         recents = new RecentStore(prefs);
+        music = new Music(this, main, net, this::musicUpdated, this::diag);
         stage = new StageView(this, this, look);
         setContentView(stage);
         stage.requestFocus();
@@ -155,6 +168,15 @@ public final class StageActivity extends Activity implements StageView.Host {
             registerReceiver(packages, filter);
         }
     }
+
+    private boolean onTelevision() {
+        android.app.UiModeManager mode = (android.app.UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+        return (mode != null && mode.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+                || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+    }
+
+    /** The Google Play build: no own updater, no bundled brand logos, no lyrics. */
+    private boolean storeBuild() { return getResources().getBoolean(R.bool.store_build); }
 
     @Override protected void onResume() {
         super.onResume();
@@ -209,7 +231,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             else registerReceiver(installResult, filter);
             installRegistered = true;
         }
-        if (look.autoUpdate && System.currentTimeMillis() - look.lastUpdateCheck() > 24L * 60 * 60 * 1000) checkUpdate(false);
+        if (!storeBuild() && look.autoUpdate && System.currentTimeMillis() - look.lastUpdateCheck() > 24L * 60 * 60 * 1000) checkUpdate(false);
         try {
             tvManager = (TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
             if (tvManager != null) tvManager.registerCallback(inputCallback, main);
@@ -220,6 +242,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         stage.setHomeVisible(true);
         stage.requestFocus();
         startPolling();
+        showPendingNotice();
         if ("classic".equals(getSharedPreferences("luma_home", MODE_PRIVATE).getString("stage_look_ui_mode", "new"))) {
             startActivity(new Intent(this, DashboardActivity.class));
             overridePendingTransition(0, 0);
@@ -251,6 +274,10 @@ public final class StageActivity extends Activity implements StageView.Host {
     }
 
     @Override protected void onDestroy() {
+        if (stage == null) {
+            super.onDestroy();
+            return;
+        }
         unregisterReceiver(packages);
         if (installRegistered) {
             try { unregisterReceiver(installResult); } catch (RuntimeException ignored) { }
@@ -260,6 +287,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             try { unregisterReceiver(deviceReceiver); } catch (RuntimeException ignored) { }
             devicesRegistered = false;
         }
+        music.close();
         worker.shutdownNow();
         net.shutdownNow();
         main.removeCallbacksAndMessages(null);
@@ -352,8 +380,9 @@ public final class StageActivity extends Activity implements StageView.Host {
             List<HomeItem> items = new ArrayList<>();
             for (AppEntry entry : AppCatalog.discover(pm, own)) {
                 String pkg = entry.packageName();
-                String mark = Marks.forPackage(pkg);
+                String mark = storeBuild() ? null : Marks.forPackage(pkg);
                 String pickedMark = look.customMark(pkg);
+                if (storeBuild() && Marks.isBrand(pickedMark)) pickedMark = null;
                 if (Marks.has(pickedMark)) mark = pickedMark;
                 Drawable icon = null;
                 if (mark == null || !Marks.has(pickedMark)) {
@@ -378,7 +407,7 @@ public final class StageActivity extends Activity implements StageView.Host {
                 boolean isPs4 = id.equals(ps4);
                 ps4Listed |= isPs4;
                 String pickedMark = look.customMark(key);
-                String mark = Marks.has(pickedMark) ? pickedMark : isPs4 ? "playstation" : "inputs";
+                String mark = Marks.has(pickedMark) ? pickedMark : isPs4 ? storeBuild() ? "gamepad" : "playstation" : "inputs";
                 String customLabel = look.customLabel(key);
                 String label = customLabel != null ? customLabel : isPs4 ? ps4Label : input.getValue();
                 items.add(new HomeItem(key, label, null, id, mark, null));
@@ -388,7 +417,7 @@ public final class StageActivity extends Activity implements StageView.Host {
                 String pickedMark = look.customMark(key);
                 String customLabel = look.customLabel(key);
                 items.add(new HomeItem(key, customLabel != null ? customLabel : ps4Label, null, ps4,
-                        Marks.has(pickedMark) ? pickedMark : "playstation", null));
+                        Marks.has(pickedMark) ? pickedMark : storeBuild() ? "gamepad" : "playstation", null));
             }
             items.sort(Comparator.comparing((HomeItem h) -> h.label, String.CASE_INSENSITIVE_ORDER));
             main.post(() -> {
@@ -497,6 +526,7 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     @Override public void chooseMark(String key) {
         final List<String> ids = new ArrayList<>(Marks.choices());
+        if (storeBuild()) ids.removeIf(Marks::isBrand);
         final String[] names = new String[ids.size() + 1];
         names[0] = getString(R.string.st_icon_default);
         for (int i = 0; i < ids.size(); i++) names[i + 1] = ids.get(i);
@@ -540,8 +570,6 @@ public final class StageActivity extends Activity implements StageView.Host {
     }
 
     private static final int REQ_PHOTOS = 41;
-    private static final String PHOTO_FOLDER = "HorizonHome";
-
     @Override public void scanPhotos(boolean ask) {
         final String permission = photoPermission();
         if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
@@ -948,6 +976,13 @@ public final class StageActivity extends Activity implements StageView.Host {
     /** One card per device kind and 8 seconds; the system sends bursts of broadcasts when something is plugged in. */
     private void notifyDevice(String glyph, String title, Runnable action) {
         if (!look.popups) return;
+        if (!resumed) {
+            // Shown when Juke TV is in front again, instead of unseen behind a system window.
+            pendingGlyph = glyph;
+            pendingTitle = title;
+            pendingAction = action;
+            return;
+        }
         long now = android.os.SystemClock.uptimeMillis();
         Long last = lastNotice.get(glyph);
         if (last != null && now - last < 8000) return;
@@ -957,11 +992,27 @@ public final class StageActivity extends Activity implements StageView.Host {
         stage.showPopup(glyph, title, hint, action);
     }
 
+    private String pendingGlyph, pendingTitle;
+    private Runnable pendingAction;
+
+    private void showPendingNotice() {
+        if (pendingTitle == null) return;
+        String title = pendingTitle;
+        pendingTitle = null;
+        notifyDevice(pendingGlyph, title, pendingAction);
+    }
+
+    @Override public void testPopup() {
+        lastNotice.remove("usb");
+        notifyDevice("usb", getString(R.string.st_pop_usb), () -> stage.openMedia());
+    }
+
     // ------------------------------------------------------------------ diagnosis and polling
 
-    private final java.util.ArrayDeque<String> diagLog = new java.util.ArrayDeque<>();
-    private final Map<String, String> knownDevices = new LinkedHashMap<>();
-    private boolean devicesPrimed;
+    // Kept for the whole process: a weak TV may rebuild the screen while a stick is plugged in.
+    private static final java.util.ArrayDeque<String> diagLog = new java.util.ArrayDeque<>();
+    private static final Map<String, String> knownDevices = new LinkedHashMap<>();
+    private static boolean devicesPrimed;
     private boolean polling;
 
     private void diag(String line) {
@@ -971,7 +1022,12 @@ public final class StageActivity extends Activity implements StageView.Host {
         if (stage != null) stage.diagChanged();
     }
 
-    @Override public List<String> diagLines() { return new ArrayList<>(diagLog); }
+    @Override public List<String> diagLines() {
+        List<String> lines = new ArrayList<>();
+        for (String name : knownDevices.values()) lines.add(getString(R.string.st_diag_now, name));
+        lines.addAll(diagLog);
+        return lines;
+    }
 
     /** Music every two seconds, devices every four. */
     private final Runnable pollTick = new Runnable() {
@@ -981,7 +1037,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             if (!polling) return;
             devicesDue = !devicesDue;
             if (devicesDue) pollDevices();
-            pollMusic();
+            music.poll();
             main.postDelayed(this, 2000);
         }
     };
@@ -1013,6 +1069,15 @@ public final class StageActivity extends Activity implements StageView.Host {
                     }
                 }
             }
+            // A third way to see sticks: the app's own folder on every mounted storage.
+            java.io.File[] dirs = getExternalFilesDirs(null);
+            for (int i = 1; dirs != null && i < dirs.length; i++) {
+                if (dirs[i] == null) continue;
+                String path = dirs[i].getAbsolutePath();
+                int cut = path.indexOf("/Android/");
+                String root = cut > 0 ? path.substring(0, cut) : path;
+                now.put("dir:" + root, root);
+            }
             android.hardware.usb.UsbManager usb = (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
             if (usb != null) {
                 for (android.hardware.usb.UsbDevice device : usb.getDeviceList().values()) {
@@ -1028,7 +1093,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             for (Map.Entry<String, String> e : now.entrySet()) {
                 if (knownDevices.containsKey(e.getKey())) continue;
                 diag(getString(R.string.st_diag_new, e.getValue()));
-                boolean volume = e.getKey().startsWith("vol:");
+                boolean volume = !e.getKey().startsWith("usb:");
                 notifyDevice("usb", volume ? getString(R.string.st_pop_input, e.getValue()) : getString(R.string.st_pop_usb), () -> stage.openMedia());
             }
             for (Map.Entry<String, String> e : knownDevices.entrySet()) {
@@ -1066,70 +1131,11 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     // ------------------------------------------------------------------ the song that is playing
 
-    private static final String[] MUSIC_APPS = {"spotify", "deezer", "youtube.music", "youtubemusic", "tvmusic", "tidal",
-            "amazon.mp3", "amazon.music", "amazonmusic", "apple.android.music", "soundcloud", "qobuz", "napster", "rhapsody"};
-    private static final String AGENT = "JukeTV (https://github.com/danilll0001/luma-tv)";
-    private Lyrics current;
+    private Music music;
     private String shownInfo = "";
 
-    private ComponentName watcher() { return new ComponentName(this, MediaWatcher.class); }
-
-    @Override public boolean notificationAccess() {
-        try {
-            android.app.NotificationManager manager = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            return manager != null && manager.isNotificationListenerAccessGranted(watcher());
-        } catch (RuntimeException unavailable) {
-            return false;
-        }
-    }
-
-    /** Music apps by name; YouTube only when it looks like a song (known artist, one to fifteen minutes). */
-    private static boolean isSong(String pkg, String artist, long durationMs) {
-        String p = pkg.toLowerCase(Locale.ROOT);
-        for (String token : MUSIC_APPS) if (p.contains(token)) return true;
-        boolean video = p.contains("youtube") || p.contains("tizentube") || p.contains("cobalt");
-        return video && !artist.isEmpty() && durationMs >= 60_000 && durationMs <= 15 * 60_000;
-    }
-
-    private void pollMusic() {
-        Lyrics found = null;
-        if (look.lyricsOn && notificationAccess()) {
-            try {
-                android.media.session.MediaSessionManager manager =
-                        (android.media.session.MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
-                List<android.media.session.MediaController> sessions = manager == null ? null : manager.getActiveSessions(watcher());
-                for (int i = 0; sessions != null && i < sessions.size() && found == null; i++) {
-                    android.media.session.MediaController controller = sessions.get(i);
-                    android.media.session.PlaybackState state = controller.getPlaybackState();
-                    android.media.MediaMetadata meta = controller.getMetadata();
-                    if (state == null || meta == null) continue;
-                    if (state.getState() != android.media.session.PlaybackState.STATE_PLAYING
-                            && state.getState() != android.media.session.PlaybackState.STATE_BUFFERING) continue;
-                    String title = meta.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
-                    String artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
-                    if (artist == null) artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-                    String album = meta.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM);
-                    long duration = meta.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
-                    if (title == null || title.trim().isEmpty()) continue;
-                    artist = artist == null ? "" : artist.replaceAll("(?i)\\s*-\\s*topic$", "").trim();
-                    if (!isSong(controller.getPackageName(), artist, duration)) continue;
-                    String key = Lyrics.key(title.trim(), artist, duration);
-                    if (current != null && current.key().equals(key)) {
-                        found = current;
-                    } else {
-                        found = new Lyrics(title.trim(), artist, album == null ? "" : album.trim(), duration);
-                        found.state = look.lyricsNet ? Lyrics.SEARCHING : Lyrics.NO_INTERNET;
-                        current = found;
-                        if (look.lyricsNet) fetchLyrics(found);
-                    }
-                    found.sync(state.getPosition(), state.getLastPositionUpdateTime(), state.getPlaybackSpeed());
-                }
-            } catch (RuntimeException noAccess) {
-                found = null;
-            }
-        }
-        current = found;
-        stage.setSong(found);
+    private void musicUpdated() {
+        stage.setSong(music.current());
         String info = songInfo();
         if (!info.equals(shownInfo)) {
             shownInfo = info;
@@ -1137,71 +1143,14 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
     }
 
-    private static String encode(String text) {
-        try {
-            return java.net.URLEncoder.encode(text, "UTF-8");
-        } catch (java.io.UnsupportedEncodingException never) {
-            return "";
-        }
-    }
+    @Override public boolean notificationAccess() { return music.access(); }
 
-    /** Asks LRCLIB (lrclib.net) for the time-stamped words; only artist, title, album and length are sent. */
-    private void fetchLyrics(final Lyrics wanted) {
-        net.execute(() -> {
-            String lrc = null;
-            try {
-                String q = "track_name=" + encode(wanted.title) + "&artist_name=" + encode(wanted.artist);
-                if (wanted.durationMs > 0 && !wanted.album.isEmpty()) {
-                    String body = httpGet("https://lrclib.net/api/get?" + q + "&album_name=" + encode(wanted.album)
-                            + "&duration=" + Math.round(wanted.durationMs / 1000.0), AGENT);
-                    if (body != null) lrc = new org.json.JSONObject(body).optString("syncedLyrics", "");
-                }
-                if (lrc == null || lrc.isEmpty() || "null".equals(lrc)) {
-                    lrc = null;
-                    String body = httpGet("https://lrclib.net/api/search?" + q, AGENT);
-                    org.json.JSONArray hits = body == null ? null : new org.json.JSONArray(body);
-                    for (int i = 0; hits != null && i < hits.length() && lrc == null; i++) {
-                        org.json.JSONObject hit = hits.getJSONObject(i);
-                        String synced = hit.optString("syncedLyrics", "");
-                        if (synced.isEmpty() || "null".equals(synced)) continue;
-                        double length = hit.optDouble("duration", 0);
-                        if (wanted.durationMs > 0 && length > 0 && Math.abs(length - wanted.durationMs / 1000.0) > 4) continue;
-                        lrc = synced;
-                    }
-                }
-            } catch (java.io.IOException | org.json.JSONException | RuntimeException offline) {
-                lrc = null;
-            }
-            final String result = lrc;
-            main.post(() -> {
-                if (isDestroyed() || wanted != current) return;
-                wanted.state = result != null && !result.isEmpty() && wanted.parse(result) ? Lyrics.FOUND : Lyrics.MISSING;
-                stage.setSong(wanted);
-                pollMusic();
-            });
-        });
-    }
+    @Override public String songInfo() { return music.info(); }
 
-    @Override public String songInfo() {
-        if (!look.lyricsOn) return getString(R.string.st_lyr_off);
-        if (!notificationAccess()) return getString(R.string.st_lyr_noaccess);
-        if (current == null) return getString(R.string.st_lyr_idle);
-        String name = current.title + (current.artist.isEmpty() ? "" : " \u2013 " + current.artist);
-        switch (current.state) {
-            case Lyrics.FOUND: return getString(R.string.st_lyr_found, name);
-            case Lyrics.MISSING: return getString(R.string.st_lyr_missing, name);
-            case Lyrics.NO_INTERNET: return getString(R.string.st_lyr_nonet, name);
-            default: return getString(R.string.st_lyr_searching, name);
-        }
-    }
-
-    @Override public void musicChanged() {
-        current = null;
-        pollMusic();
-    }
+    @Override public void musicChanged() { music.reset(); }
 
     @Override public void openNotificationAccess() {
-        final String command = "adb shell cmd notification allow_listener " + watcher().flattenToString();
+        final String command = "adb shell cmd notification allow_listener " + music.watcher().flattenToString();
         new AlertDialog.Builder(this, R.style.LumaDialog)
                 .setTitle(R.string.st_lyrics_access)
                 .setMessage(getString(R.string.st_lyrics_dialog, command))
@@ -1220,10 +1169,11 @@ public final class StageActivity extends Activity implements StageView.Host {
     @Override public void openNetworkSettings() { openSettingsScreen(Settings.ACTION_WIFI_SETTINGS); }
 
     /**
-     * TV settings apps keep Bluetooth under "Remotes and accessories" and the general Bluetooth action often
-     * does nothing there: look for such a page in the settings apps and fall back to the general action.
+     * TV settings keep Bluetooth under "Remotes and accessories"; the general Bluetooth action only opens
+     * the settings there. So try the pairing screen first, then anything that looks like accessories.
      */
     @Override public void openBluetoothSettings() {
+        if (tryStart(new Intent("com.google.android.intent.action.CONNECT_INPUT"))) return;
         List<String[]> found = new ArrayList<>();
         String[] packages = {"com.android.tv.settings", "com.google.android.tvsettings", "com.android.settings"};
         for (String pkg : packages) {
@@ -1235,9 +1185,10 @@ public final class StageActivity extends Activity implements StageView.Host {
                     if (!activity.exported || !activity.enabled || activity.permission != null) continue;
                     boolean accessory = name.contains("accessor"), bluetooth = name.contains("bluetooth");
                     if (!accessory && !bluetooth) continue;
-                    if (name.contains("add") || name.contains("pair") || name.contains("dialog") || name.contains("permission")
-                            || name.contains("request") || name.contains("picker") || name.contains("enable")) continue;
-                    found.add(new String[]{accessory ? "0" : "1", pkg, activity.name});
+                    if (name.contains("dialog") || name.contains("permission") || name.contains("request")
+                            || name.contains("picker") || name.contains("enable")) continue;
+                    String rank = accessory ? name.contains("add") || name.contains("pair") ? "1" : "0" : "2";
+                    found.add(new String[]{rank, pkg, activity.name});
                 }
             } catch (PackageManager.NameNotFoundException | RuntimeException absent) {
                 // This settings app is not on the TV.
@@ -1245,14 +1196,20 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
         java.util.Collections.sort(found, (a, b) -> a[0].compareTo(b[0]));
         for (String[] candidate : found) {
-            try {
-                startActivity(new Intent().setClassName(candidate[1], candidate[2]).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                return;
-            } catch (RuntimeException refused) {
-                // Try the next one.
-            }
+            if (tryStart(new Intent().setClassName(candidate[1], candidate[2]))) return;
         }
+        diag("Bluetooth: " + Settings.ACTION_BLUETOOTH_SETTINGS);
         openSettingsScreen(Settings.ACTION_BLUETOOTH_SETTINGS);
+    }
+
+    private boolean tryStart(Intent intent) {
+        try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            diag("Bluetooth: " + (intent.getComponent() != null ? intent.getComponent().flattenToShortString() : intent.getAction()));
+            return true;
+        } catch (RuntimeException refused) {
+            return false;
+        }
     }
 
     @Override public String versionText() {
@@ -1274,10 +1231,14 @@ public final class StageActivity extends Activity implements StageView.Host {
         return R.string.st_wx_rain;
     }
 
-    private static String httpGet(String url, String agent) throws java.io.IOException {
+    static String httpGet(String url, String agent) throws java.io.IOException {
+        return httpGet(url, agent, 8000);
+    }
+
+    static String httpGet(String url, String agent, int timeout) throws java.io.IOException {
         java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(8000);
+        c.setConnectTimeout(timeout);
+        c.setReadTimeout(timeout);
         c.setRequestProperty("User-Agent", agent == null ? "JukeTV" : agent);
         try {
             return c.getResponseCode() == 200 ? readAll(c.getInputStream()) : null;
@@ -1369,7 +1330,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             net.execute(() -> {
                 final List<String[]> hits = new ArrayList<>();
                 try {
-                    String body = httpGet("https://geocoding-api.open-meteo.com/v1/search?name=" + encode(name)
+                    String body = httpGet("https://geocoding-api.open-meteo.com/v1/search?name=" + Music.encode(name)
                             + "&count=6&format=json&language=" + lang, null);
                     org.json.JSONArray results = body == null ? null : new org.json.JSONObject(body).optJSONArray("results");
                     for (int i = 0; results != null && i < results.length(); i++) {
@@ -1419,7 +1380,7 @@ public final class StageActivity extends Activity implements StageView.Host {
     // ------------------------------------------------------------------ dialogs, updates, backup
 
     private static final String REPO = "danilll0001/luma-tv";
-    private static final String ACTION_INSTALL = "de.horizonhome.tv.INSTALL_RESULT";
+    private static final String ACTION_INSTALL = "de.juketv.INSTALL_RESULT";
     private static final int REQ_IMPORT = 42;
     private String updateUrl, updateText = "";
     private boolean installRegistered;
@@ -1500,7 +1461,7 @@ public final class StageActivity extends Activity implements StageView.Host {
                 c.setConnectTimeout(8000);
                 c.setReadTimeout(8000);
                 c.setRequestProperty("Accept", "application/vnd.github+json");
-                c.setRequestProperty("User-Agent", "HorizonHome");
+                c.setRequestProperty("User-Agent", "JukeTV");
                 int code = c.getResponseCode();
                 if (code == 404) {
                     problem = 1;
@@ -1595,7 +1556,7 @@ public final class StageActivity extends Activity implements StageView.Host {
                 }
             }
             android.content.ContentValues values = new android.content.ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME, "horizon-home-settings.json");
+            values.put(MediaStore.Downloads.DISPLAY_NAME, "juke-tv-settings.json");
             values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
             values.put(MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
             android.net.Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -1622,7 +1583,7 @@ public final class StageActivity extends Activity implements StageView.Host {
     private void importLatestExport() {
         try (Cursor cursor = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 new String[]{MediaStore.Downloads._ID}, MediaStore.Downloads.DISPLAY_NAME + " LIKE ?",
-                new String[]{"horizon-home-settings%"}, MediaStore.Downloads.DATE_ADDED + " DESC")) {
+                new String[]{"juke-tv-settings%"}, MediaStore.Downloads.DATE_ADDED + " DESC")) {
             if (cursor != null && cursor.moveToFirst()) {
                 applyImport(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0)));
                 return;
