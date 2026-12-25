@@ -445,7 +445,7 @@
     <string name="st_lic7_t">Weather and place</string>
     <string name="st_lic7_b">Weather data by Open-Meteo.com (CC BY 4.0). ipwho.is finds the place from your internet address, or you pick a city.</string>
     <string name="st_lic8_t">Lyrics</string>
-    <string name="st_lic8_b">On request the words come from the community database LRCLIB (lrclib.net). They belong to the rights holders. Juke TV only shows them and stores nothing.</string>
+    <string name="st_lic8_b">On request the words come from LRCLIB (lrclib.net), Lastwave Lyrics (clashgram.org) and lyrics.ovh. They belong to the rights holders. Juke TV only shows them and stores nothing.</string>
     <string name="st_lyr_color">Colour</string>
     <string name="st_lyr_found">%1$s · words found</string>
     <string name="st_lyr_idle">No song is playing</string>
@@ -469,7 +469,7 @@
     <string name="st_lyrics_dialog">Juke TV needs to know which song is playing. For that it needs notification access. It does not read any notifications.\n\nIf the page is missing or blocked, use this command on a computer:\n%1$s</string>
     <string name="st_lyrics_look">Look of the lyrics</string>
     <string name="st_lyrics_net">Load lyrics from the internet</string>
-    <string name="st_lyrics_net_hint">Source: lrclib.net. Only artist, title, album and length are sent.</string>
+    <string name="st_lyrics_net_hint">Sources: lrclib.net, clashgram.org, lyrics.ovh. Only artist, title, album and length are sent.</string>
     <string name="st_lyrics_no_page">This system page does not exist. Use the command on a computer.</string>
     <string name="st_lyrics_open_page">Open system page</string>
     <string name="st_lyrics_show">Show lyrics on Home</string>
@@ -515,4 +515,10 @@
     <string name="st_test_popup">Show a test notice</string>
     <string name="st_backup_title">Backup</string>
     <string name="st_classic_photo">Photo as in the new view</string>
+    <!-- Update 14 -->
+    <string name="st_classic_options">Customize classic view</string>
+    <string name="st_overlay">Show over other apps</string>
+    <string name="st_overlay_dialog">To show device notices over other apps, Juke TV needs this permission. If the page is missing, use this on a computer:\n%1$s</string>
+    <string name="st_overlay_hint">Press Home to open Juke TV</string>
+    <string name="st_test_later">One now, another in 10 seconds: switch to another app.</string>
 </resources>

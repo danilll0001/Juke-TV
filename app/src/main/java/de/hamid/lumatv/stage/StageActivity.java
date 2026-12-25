@@ -68,7 +68,6 @@ public final class StageActivity extends Activity implements StageView.Host {
     private Map<String, String> inputCache = new LinkedHashMap<>();
     private TvInputManager tvManager;
     private final Map<String, Integer> inputStates = new java.util.HashMap<>();
-    private boolean devicesRegistered;
 
     /** Keeps the Inputs control on Home current while a device is plugged in or removed. */
     private final TvInputManager.TvInputCallback inputCallback = new TvInputManager.TvInputCallback() {
@@ -148,6 +147,8 @@ public final class StageActivity extends Activity implements StageView.Host {
         android.content.SharedPreferences prefs = getSharedPreferences("luma_home", MODE_PRIVATE);
         look = new Look(prefs);
         recents = new RecentStore(prefs);
+        watch = DeviceWatch.get(this);
+        watch.attach(front);
         music = new Music(this, main, net, this::musicUpdated, this::diag);
         stage = new StageView(this, this, look);
         setContentView(stage);
@@ -167,6 +168,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         } else {
             registerReceiver(packages, filter);
         }
+        handleSettingsRequest(getIntent());
     }
 
     private boolean onTelevision() {
@@ -202,23 +204,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             netRegistered = false;
         }
         updateNetwork();
-        if (!devicesRegistered) {
-            android.content.IntentFilter media = new android.content.IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
-            media.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
-            media.addAction(Intent.ACTION_MEDIA_EJECT);
-            media.addAction(Intent.ACTION_MEDIA_REMOVED);
-            media.addAction(Intent.ACTION_MEDIA_CHECKING);
-            media.addDataScheme("file");
-            registerReceiver(deviceReceiver, media);
-            android.content.IntentFilter usb = new android.content.IntentFilter("android.hardware.usb.action.USB_DEVICE_ATTACHED");
-            usb.addAction("android.hardware.usb.action.USB_DEVICE_DETACHED");
-            registerReceiver(deviceReceiver, usb);
-            android.content.IntentFilter bluetooth = new android.content.IntentFilter("android.bluetooth.device.action.ACL_CONNECTED");
-            bluetooth.addAction("android.bluetooth.device.action.ACL_DISCONNECTED");
-            registerReceiver(deviceReceiver, bluetooth);
-            devicesRegistered = true;
-        }
-        registerStorageNotice();
+        watch.attach(front);
         android.content.SharedPreferences shared = getSharedPreferences("luma_home", MODE_PRIVATE);
         if (Build.VERSION.SDK_INT >= 31 && look.popups && !shared.getBoolean("stage_bt_asked", false)
                 && checkSelfPermission("android.permission.BLUETOOTH_CONNECT") != PackageManager.PERMISSION_GRANTED) {
@@ -242,8 +228,8 @@ public final class StageActivity extends Activity implements StageView.Host {
         stage.setHomeVisible(true);
         stage.requestFocus();
         startPolling();
-        showPendingNotice();
-        if ("classic".equals(getSharedPreferences("luma_home", MODE_PRIVATE).getString("stage_look_ui_mode", "new"))) {
+        watch.flush();
+        if (!fromClassic && "classic".equals(getSharedPreferences("luma_home", MODE_PRIVATE).getString("stage_look_ui_mode", "new"))) {
             startActivity(new Intent(this, DashboardActivity.class));
             overridePendingTransition(0, 0);
         }
@@ -283,10 +269,7 @@ public final class StageActivity extends Activity implements StageView.Host {
             try { unregisterReceiver(installResult); } catch (RuntimeException ignored) { }
             installRegistered = false;
         }
-        if (devicesRegistered) {
-            try { unregisterReceiver(deviceReceiver); } catch (RuntimeException ignored) { }
-            devicesRegistered = false;
-        }
+        watch.detach(front);
         music.close();
         worker.shutdownNow();
         net.shutdownNow();
@@ -295,9 +278,12 @@ public final class StageActivity extends Activity implements StageView.Host {
     }
 
     @Override protected void onNewIntent(Intent intent) {
+        handleSettingsRequest(intent);
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) {
+            // Home leaves the settings opened from the classic view: the resume goes back there.
+            fromClassic = false;
             stage.goHome();
         }
     }
@@ -458,6 +444,7 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     /** Switches to the classic view and keeps it as the Home view until the person switches back. */
     @Override public void openClassic() {
+        fromClassic = false;
         getSharedPreferences("luma_home", MODE_PRIVATE).edit().putString("stage_look_ui_mode", "classic").commit();
         startActivity(new Intent(this, DashboardActivity.class));
     }
@@ -955,88 +942,102 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
     }
 
-    private final android.content.BroadcastReceiver deviceReceiver = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-            if (action == null) return;
-            String data = intent.getDataString();
-            diag(getString(R.string.st_diag_broadcast, action.substring(action.lastIndexOf('.') + 1) + (data == null ? "" : " " + data)));
-            if (!look.popups) return;
-            if ("android.bluetooth.device.action.ACL_CONNECTED".equals(action)) {
-                notifyDevice("bluetooth", getString(R.string.st_pop_bt), StageActivity.this::openBluetoothSettings);
-            } else if (Intent.ACTION_MEDIA_MOUNTED.equals(action) || "android.hardware.usb.action.USB_DEVICE_ATTACHED".equals(action)) {
-                notifyDevice("usb", getString(R.string.st_pop_usb), () -> stage.openMedia());
-            }
-        }
-    };
+    // ------------------------------------------------------------------ devices and polling
 
-    private final Map<String, Long> lastNotice = new java.util.HashMap<>();
-    private Object storageCallback;
-
-    /** One card per device kind and 8 seconds; the system sends bursts of broadcasts when something is plugged in. */
-    private void notifyDevice(String glyph, String title, Runnable action) {
-        if (!look.popups) return;
-        if (!resumed) {
-            // Shown when Juke TV is in front again, instead of unseen behind a system window.
-            pendingGlyph = glyph;
-            pendingTitle = title;
-            pendingAction = action;
-            return;
-        }
-        long now = android.os.SystemClock.uptimeMillis();
-        Long last = lastNotice.get(glyph);
-        if (last != null && now - last < 8000) return;
-        lastNotice.put(glyph, now);
-        String hint = look.popupKey == 0 ? getString(R.string.st_pop_hint_ok)
-                : getString(R.string.st_pop_hint_key, stage.keyName(look.popupKey));
-        stage.showPopup(glyph, title, hint, action);
-    }
-
-    private String pendingGlyph, pendingTitle;
-    private Runnable pendingAction;
-
-    private void showPendingNotice() {
-        if (pendingTitle == null) return;
-        String title = pendingTitle;
-        pendingTitle = null;
-        notifyDevice(pendingGlyph, title, pendingAction);
-    }
-
-    @Override public void testPopup() {
-        lastNotice.remove("usb");
-        notifyDevice("usb", getString(R.string.st_pop_usb), () -> stage.openMedia());
-    }
-
-    // ------------------------------------------------------------------ diagnosis and polling
-
-    // Kept for the whole process: a weak TV may rebuild the screen while a stick is plugged in.
-    private static final java.util.ArrayDeque<String> diagLog = new java.util.ArrayDeque<>();
-    private static final Map<String, String> knownDevices = new LinkedHashMap<>();
-    private static boolean devicesPrimed;
+    private DeviceWatch watch;
     private boolean polling;
 
-    private void diag(String line) {
-        String time = new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new java.util.Date());
-        diagLog.addFirst(time + "  " + line);
-        while (diagLog.size() > 30) diagLog.removeLast();
-        if (stage != null) stage.diagChanged();
+    private final DeviceWatch.Front front = new DeviceWatch.Front() {
+        @Override public boolean showDevice(String glyph, String title, boolean bluetooth) {
+            if (!resumed || stage == null) return false;
+            String hint = look.popupKey == 0 ? getString(R.string.st_pop_hint_ok)
+                    : getString(R.string.st_pop_hint_key, stage.keyName(look.popupKey));
+            Runnable action;
+            if (bluetooth) action = StageActivity.this::openBluetoothSettings;
+            else action = () -> stage.openMedia();
+            stage.showPopup(glyph, title, hint, action);
+            return true;
+        }
+
+        @Override public void logChanged() { if (stage != null) stage.diagChanged(); }
+    };
+
+    private void diag(String line) { watch.log(line); }
+
+    private final Map<String, Long> lastInputNotice = new java.util.HashMap<>();
+
+    /** A card for a switched-on HDMI device; over other apps only as overlay. */
+    private void notifyDevice(String glyph, String title, Runnable action) {
+        if (!look.popups) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        Long last = lastInputNotice.get(title);
+        if (last != null && now - last < 8000) return;
+        lastInputNotice.put(title, now);
+        if (!resumed) {
+            Overlay.show(getApplicationContext(), title, getString(R.string.st_overlay_hint));
+            return;
+        }
+        stage.showPopup(glyph, title, look.popupKey == 0 ? getString(R.string.st_pop_hint_ok)
+                : getString(R.string.st_pop_hint_key, stage.keyName(look.popupKey)), action);
     }
 
-    @Override public List<String> diagLines() {
-        List<String> lines = new ArrayList<>();
-        for (String name : knownDevices.values()) lines.add(getString(R.string.st_diag_now, name));
-        lines.addAll(diagLog);
-        return lines;
+    @Override public List<String> diagLines() { return watch.lines(); }
+
+    @Override public void testPopup() {
+        toast(getString(R.string.st_test_later));
+        watch.test();
     }
 
-    /** Music every two seconds, devices every four. */
+    @Override public boolean overlayAllowed() { return Overlay.allowed(this); }
+
+    @Override public void openOverlayAccess() {
+        final String command = "adb shell appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow";
+        new AlertDialog.Builder(this, R.style.LumaDialog)
+                .setTitle(R.string.st_overlay)
+                .setMessage(getString(R.string.st_overlay_dialog, command))
+                .setPositiveButton(R.string.st_lyrics_open_page, (dialog, which) -> {
+                    Intent page = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                    try {
+                        startActivity(new Intent(page).setData(android.net.Uri.parse("package:" + getPackageName()))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (RuntimeException noAppPage) {
+                        try {
+                            startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        } catch (RuntimeException missing) {
+                            toast(getString(R.string.st_lyrics_no_page));
+                        }
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .setOnDismissListener(dialog -> stage.requestFocus())
+                .show();
+    }
+
+    // ------------------------------------------------------------------ settings for the classic view
+
+    private boolean fromClassic;
+
+    @Override public boolean fromClassic() { return fromClassic; }
+
+    private void handleSettingsRequest(Intent intent) {
+        if (intent == null || stage == null || !intent.getBooleanExtra("juke_settings", false)) return;
+        intent.removeExtra("juke_settings");
+        fromClassic = true;
+        stage.post(() -> {
+            stage.goHome();
+            stage.openSettings();
+        });
+    }
+
+    @Override public void openClassicOptions() {
+        fromClassic = false;
+        startActivity(new Intent(this, de.hamid.lumatv.ui.DashboardActivity.class).putExtra("juke_menu", true));
+    }
+
+    /** Music every two seconds while Juke TV is in front. */
     private final Runnable pollTick = new Runnable() {
-        private boolean devicesDue;
-
         @Override public void run() {
             if (!polling) return;
-            devicesDue = !devicesDue;
-            if (devicesDue) pollDevices();
             music.poll();
             main.postDelayed(this, 2000);
         }
@@ -1051,82 +1052,6 @@ public final class StageActivity extends Activity implements StageView.Host {
     private void stopPolling() {
         polling = false;
         main.removeCallbacks(pollTick);
-    }
-
-    /**
-     * Some TVs never send the plug-in broadcasts, so removable storage and USB devices are also compared
-     * every few seconds: whatever is new since the last look gets a card.
-     */
-    private void pollDevices() {
-        Map<String, String> now = new LinkedHashMap<>();
-        try {
-            android.os.storage.StorageManager manager = (android.os.storage.StorageManager) getSystemService(Context.STORAGE_SERVICE);
-            if (manager != null) {
-                for (android.os.storage.StorageVolume volume : manager.getStorageVolumes()) {
-                    if (volume.isRemovable() && android.os.Environment.MEDIA_MOUNTED.equals(volume.getState())) {
-                        String name = volume.getDescription(this);
-                        now.put("vol:" + volume.getUuid() + ":" + name, name == null || name.isEmpty() ? getString(R.string.st_pop_usb) : name);
-                    }
-                }
-            }
-            // A third way to see sticks: the app's own folder on every mounted storage.
-            java.io.File[] dirs = getExternalFilesDirs(null);
-            for (int i = 1; dirs != null && i < dirs.length; i++) {
-                if (dirs[i] == null) continue;
-                String path = dirs[i].getAbsolutePath();
-                int cut = path.indexOf("/Android/");
-                String root = cut > 0 ? path.substring(0, cut) : path;
-                now.put("dir:" + root, root);
-            }
-            android.hardware.usb.UsbManager usb = (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
-            if (usb != null) {
-                for (android.hardware.usb.UsbDevice device : usb.getDeviceList().values()) {
-                    String name = device.getProductName();
-                    now.put("usb:" + device.getDeviceName() + ":" + device.getVendorId() + ":" + device.getProductId(),
-                            (name == null ? "USB" : name) + String.format(Locale.ROOT, " (%04x:%04x)", device.getVendorId(), device.getProductId()));
-                }
-            }
-        } catch (RuntimeException unavailable) {
-            return;
-        }
-        if (devicesPrimed) {
-            for (Map.Entry<String, String> e : now.entrySet()) {
-                if (knownDevices.containsKey(e.getKey())) continue;
-                diag(getString(R.string.st_diag_new, e.getValue()));
-                boolean volume = !e.getKey().startsWith("usb:");
-                notifyDevice("usb", volume ? getString(R.string.st_pop_input, e.getValue()) : getString(R.string.st_pop_usb), () -> stage.openMedia());
-            }
-            for (Map.Entry<String, String> e : knownDevices.entrySet()) {
-                if (!now.containsKey(e.getKey())) diag(getString(R.string.st_diag_gone, e.getValue()));
-            }
-        }
-        knownDevices.clear();
-        knownDevices.putAll(now);
-        devicesPrimed = true;
-    }
-
-    /** Android 11 and newer report plugged-in storage reliably through the storage manager. */
-    private void registerStorageNotice() {
-        if (Build.VERSION.SDK_INT < 30 || storageCallback != null) return;
-        try {
-            final android.os.storage.StorageManager manager =
-                    (android.os.storage.StorageManager) getSystemService(Context.STORAGE_SERVICE);
-            if (manager == null) return;
-            android.os.storage.StorageManager.StorageVolumeCallback callback = new android.os.storage.StorageManager.StorageVolumeCallback() {
-                @Override public void onStateChanged(android.os.storage.StorageVolume volume) {
-                    String name = volume.getDescription(StageActivity.this);
-                    diag(getString(R.string.st_diag_broadcast, "StorageVolumeCallback " + name + " " + volume.getState()));
-                    if (volume.isRemovable() && android.os.Environment.MEDIA_MOUNTED.equals(volume.getState())) {
-                        notifyDevice("usb", name == null || name.isEmpty() ? getString(R.string.st_pop_usb)
-                                : getString(R.string.st_pop_input, name), () -> stage.openMedia());
-                    }
-                }
-            };
-            manager.registerStorageVolumeCallback(getMainExecutor(), callback);
-            storageCallback = callback;
-        } catch (RuntimeException unavailable) {
-            storageCallback = null;
-        }
     }
 
     // ------------------------------------------------------------------ the song that is playing

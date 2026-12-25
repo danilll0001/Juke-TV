@@ -152,3 +152,10 @@ Juke TV sendet nur dann Daten ins Internet, wenn die jeweilige Funktion benutzt 
 - Behoben: Geräte-Hinweis, Bluetooth-Kachel, Akzentfarbe der App-Namen, Songtext-Suche.
 - Klassische Ansicht folgt jetzt Akzentfarbe, Clear, Netzwerk-Symbol und dem Foto der neuen Ansicht und zeigt laufende Songtexte.
 - Nur Android TV und Google TV. Neue Variante `play` für Google Play, siehe docs/play-store.md und PRIVACY.md.
+
+## Update 14 (0.16.0-juke)
+
+- Songtexte als Karaoke: Buchstaben leuchten mit, weicher Zeilenwechsel, Noten bei Musikpausen; strengere Suche in LRCLIB, Lastwave Lyrics und lyrics.ovh.
+- Geräte-Hinweise auch über anderen Apps (Erlaubnis „Über anderen Apps anzeigen“).
+- Klassische Ansicht öffnet die Einstellungen im Vollbild und folgt mehr Einstellungen.
+- Behoben: Die App unten blieb markiert, wenn man oben in der Leiste war.

@@ -436,7 +436,7 @@
     <string name="st_lic7_t">Погода и место</string>
     <string name="st_lic7_b">Данные о погоде: Open-Meteo.com (CC BY 4.0). Место определяет ipwho.is по вашему интернет-адресу, или вы выбираете город.</string>
     <string name="st_lic8_t">Тексты песен</string>
-    <string name="st_lic8_b">По желанию тексты берутся из общей базы LRCLIB (lrclib.net). Они принадлежат правообладателям. Juke TV только показывает их и ничего не сохраняет.</string>
+    <string name="st_lic8_b">По желанию тексты берутся из LRCLIB (lrclib.net), Lastwave Lyrics (clashgram.org) и lyrics.ovh. Они принадлежат правообладателям. Juke TV только показывает их и ничего не сохраняет.</string>
     <string name="st_lyr_color">Цвет</string>
     <string name="st_lyr_found">%1$s · текст найден</string>
     <string name="st_lyr_idle">Сейчас ничего не играет</string>
@@ -460,7 +460,7 @@
     <string name="st_lyrics_dialog">Juke TV должен знать, какая песня играет. Для этого нужен доступ к уведомлениям. Уведомления он не читает.\n\nЕсли страницы нет или она заблокирована, выполните на компьютере команду:\n%1$s</string>
     <string name="st_lyrics_look">Вид текста песни</string>
     <string name="st_lyrics_net">Загружать тексты из интернета</string>
-    <string name="st_lyrics_net_hint">Источник: lrclib.net. Отправляются только исполнитель, название, альбом и длительность.</string>
+    <string name="st_lyrics_net_hint">Источники: lrclib.net, clashgram.org, lyrics.ovh. Отправляются только исполнитель, название, альбом и длительность.</string>
     <string name="st_lyrics_no_page">Такой системной страницы нет. Используйте команду на компьютере.</string>
     <string name="st_lyrics_open_page">Открыть системную страницу</string>
     <string name="st_lyrics_show">Показывать текст песни на главном экране</string>
@@ -506,4 +506,10 @@
     <string name="st_test_popup">Показать тестовое уведомление</string>
     <string name="st_backup_title">Резервная копия</string>
     <string name="st_classic_photo">Фото как в новом виде</string>
+    <!-- Update 14 -->
+    <string name="st_classic_options">Настроить классический вид</string>
+    <string name="st_overlay">Показывать поверх других приложений</string>
+    <string name="st_overlay_dialog">Чтобы уведомления об устройствах появлялись поверх других приложений, нужно это разрешение. Если страницы нет, выполните на компьютере:\n%1$s</string>
+    <string name="st_overlay_hint">Нажмите Home, чтобы открыть Juke TV</string>
+    <string name="st_test_later">Одно сейчас, ещё одно через 10 секунд: переключитесь в другое приложение.</string>
 </resources>

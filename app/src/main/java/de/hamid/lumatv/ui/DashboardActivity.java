@@ -105,6 +105,13 @@ public final class DashboardActivity extends Activity {
     private int accent;
     private boolean clear;
     private boolean showsNetIcon;
+    private String style;
+    private final de.hamid.lumatv.stage.DeviceWatch.Front front = (glyph, title, bluetooth) -> {
+        // With the overlay allowed it draws the card itself; else a short message here.
+        if (!DashboardActivity.this.resumed || android.provider.Settings.canDrawOverlays(DashboardActivity.this)) return false;
+        toast(title);
+        return true;
+    };
     private TextView lyric;
     private de.hamid.lumatv.stage.Music music;
     private final ExecutorService net = Executors.newSingleThreadExecutor();
@@ -188,6 +195,8 @@ public final class DashboardActivity extends Activity {
         TileView.ringColor = accent != 0 ? accent : Palette.IVORY;
         TileView.glass = clear;
         music = new de.hamid.lumatv.stage.Music(this, main, net, this::showSong, line -> { });
+        style = de.hamid.lumatv.stage.Shared.style(this);
+        main.post(() -> handleMenuRequest(getIntent()));
         if (state != null) pendingFocusKey = state.getString(STATE_FOCUS);
         setContentView(buildPage());
         paintWallpaper();
@@ -213,12 +222,16 @@ public final class DashboardActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (accent != de.hamid.lumatv.stage.Shared.accent(this) || clear != de.hamid.lumatv.stage.Shared.clear(this)
-                || showsNetIcon != de.hamid.lumatv.stage.Shared.netIcon(this)) {
+        if (!de.hamid.lumatv.stage.Shared.style(this).equals(style)) {
             recreate();
             return;
         }
         paintWallpaper();
+        de.hamid.lumatv.stage.DeviceWatch watch = de.hamid.lumatv.stage.DeviceWatch.get(this);
+        watch.attach(front);
+        watch.flush();
+        getWindow().getDecorView().setForeground(de.hamid.lumatv.stage.Shared.night(this)
+                ? new android.graphics.drawable.ColorDrawable(0x55000000) : null);
         main.removeCallbacks(musicTick);
         musicTick.run();
         applyClockMode();
@@ -234,6 +247,7 @@ public final class DashboardActivity extends Activity {
         resumed = false;
         main.removeCallbacks(greetingTick);
         main.removeCallbacks(musicTick);
+        de.hamid.lumatv.stage.DeviceWatch.get(this).detach(front);
         super.onPause();
     }
 
@@ -262,6 +276,19 @@ public final class DashboardActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (homeVariant && intent.hasCategory(Intent.CATEGORY_HOME)) goHome();
+        handleMenuRequest(intent);
+    }
+
+    /** "Customize classic view" in the full-screen settings comes back here. */
+    private void handleMenuRequest(Intent intent) {
+        if (intent == null || isDestroyed() || !intent.getBooleanExtra("juke_menu", false)) return;
+        intent.removeExtra("juke_menu");
+        showSettingsMenu();
+    }
+
+    /** The full-screen settings of the new view; Back there returns here. */
+    private void openFullSettings() {
+        startActivity(new Intent(this, de.hamid.lumatv.stage.StageActivity.class).putExtra("juke_settings", true));
     }
 
     // ---------------------------------------------------------------- layout
@@ -327,6 +354,7 @@ public final class DashboardActivity extends Activity {
         timeLp.topMargin = dp(2);
         hero.addView(timeLine, timeLp);
         TextClock date = new TextClock(this);
+        date.setVisibility(de.hamid.lumatv.stage.Shared.dateOn(this) ? View.VISIBLE : View.GONE);
         String datePattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEEdMMMM");
         date.setFormat12Hour(datePattern);
         date.setFormat24Hour(datePattern);
@@ -358,10 +386,13 @@ public final class DashboardActivity extends Activity {
         navRows.add(headerRow);
         ImageView inputs = shortcut(R.drawable.ic_inputs, getString(R.string.shortcut_inputs), v -> showInputs());
         networkButton = shortcut(R.drawable.ic_wifi, getString(R.string.network_wifi), v -> openSettings(Settings.ACTION_WIFI_SETTINGS));
-        ImageView settings = shortcut(R.drawable.ic_settings, getString(R.string.shortcut_settings), v -> showSettingsMenu());
+        ImageView settings = shortcut(R.drawable.ic_settings, getString(R.string.shortcut_settings), v -> openFullSettings());
         // Without the network icon it is left out of the row, so the focus never hunts for a hidden button.
         showsNetIcon = de.hamid.lumatv.stage.Shared.netIcon(this);
-        ImageView[] shortcuts = showsNetIcon ? new ImageView[]{inputs, networkButton, settings} : new ImageView[]{inputs, settings};
+        java.util.List<ImageView> shortcuts = new java.util.ArrayList<>();
+        if (!de.hamid.lumatv.stage.Shared.inputsHidden(this)) shortcuts.add(inputs);
+        if (showsNetIcon) shortcuts.add(networkButton);
+        shortcuts.add(settings);
         for (ImageView button : shortcuts) {
             positions.put(button, new int[]{0, headerRow.items.size()});
             headerRow.items.add(button);
@@ -782,7 +813,8 @@ public final class DashboardActivity extends Activity {
                     if (down && event.getRepeatCount() == 0) showTileMenu((TileView) focused);
                     return true;
                 }
-                break;
+                if (down && event.getRepeatCount() == 0) openFullSettings();
+                return true;
             }
             case KeyEvent.KEYCODE_BACK:
                 if (homeVariant) {

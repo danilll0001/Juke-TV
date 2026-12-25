@@ -23,6 +23,8 @@ final class Lyrics {
     long retryAt;
     private long position, updatedAt;
     private float speed = 1f;
+    /** Words without time stamps are spread over the song; no letter-by-letter then. */
+    private boolean untimed;
     private long[] times = new long[0];
     private String[] lines = new String[0];
 
@@ -50,6 +52,7 @@ final class Lyrics {
         for (int i = 0; i < newTimes.length; i++) newTimes[i] = start + span * i / newTimes.length;
         times = newTimes;
         lines = texts.toArray(new String[0]);
+        untimed = true;
         return true;
     }
 
@@ -64,9 +67,31 @@ final class Lyrics {
 
     boolean hasLines() { return lines.length > 0; }
 
+    /** Where in the song we are, a moment ahead. */
+    long now() { return position() + LEAD_MS; }
+
+    boolean playing() { return speed > 0; }
+
+    long start(int i) { return i < 0 || i >= times.length ? 0 : times[i]; }
+
+    long end(int i) { return i + 1 < times.length ? times[i + 1] : start(i) + 8000; }
+
+    /** About how long line i is sung; the rest of the gap is music. */
+    long sungLength(int i) {
+        long gap = end(i) - start(i);
+        return Math.max(500, Math.min(gap - 80, 900 + line(i).length() * 85L));
+    }
+
+    /** How much of line i has been sung, 0..1. */
+    float sung(int i, long at) {
+        if (untimed) return 1f;
+        return Math.max(0f, Math.min(1f, (at - start(i)) / (float) sungLength(i)));
+    }
+
     /** The line being sung, or -1 before the first one. */
-    int index() {
-        long now = position() + LEAD_MS;
+    int index() { return indexAt(now()); }
+
+    int indexAt(long now) {
         int low = 0, high = times.length - 1, found = -1;
         while (low <= high) {
             int mid = (low + high) >>> 1;
@@ -114,6 +139,7 @@ final class Lyrics {
         }
         times = newTimes;
         lines = newLines;
+        untimed = false;
         return true;
     }
 }

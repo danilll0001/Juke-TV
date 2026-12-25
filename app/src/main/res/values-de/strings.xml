@@ -444,7 +444,7 @@
     <string name="st_lic7_t">Wetter und Ort</string>
     <string name="st_lic7_b">Wetterdaten von Open-Meteo.com (CC BY 4.0). Den Ort findet ipwho.is über deine Internet-Adresse, oder du wählst eine Stadt.</string>
     <string name="st_lic8_t">Songtexte</string>
-    <string name="st_lic8_b">Auf Wunsch kommen die Texte aus der Gemeinschaftsdatenbank LRCLIB (lrclib.net). Sie gehören den Rechteinhabern. Juke TV zeigt sie nur an und speichert nichts.</string>
+    <string name="st_lic8_b">Auf Wunsch kommen die Texte von LRCLIB (lrclib.net), Lastwave Lyrics (clashgram.org) und lyrics.ovh. Sie gehören den Rechteinhabern. Juke TV zeigt sie nur an und speichert nichts.</string>
     <string name="st_lyr_color">Farbe</string>
     <string name="st_lyr_found">%1$s · Text gefunden</string>
     <string name="st_lyr_idle">Gerade läuft kein Lied</string>
@@ -468,7 +468,7 @@
     <string name="st_lyrics_dialog">Juke TV muss wissen, welches Lied läuft. Dafür braucht es den Benachrichtigungs-Zugriff. Es liest keine Benachrichtigungen.\n\nFehlt die Seite oder ist sie gesperrt, geht es am Computer mit diesem Befehl:\n%1$s</string>
     <string name="st_lyrics_look">Aussehen des Songtexts</string>
     <string name="st_lyrics_net">Songtexte aus dem Internet laden</string>
-    <string name="st_lyrics_net_hint">Quelle: lrclib.net. Gesendet werden nur Künstler, Titel, Album und Länge.</string>
+    <string name="st_lyrics_net_hint">Quellen: lrclib.net, clashgram.org, lyrics.ovh. Gesendet werden nur Künstler, Titel, Album und Länge.</string>
     <string name="st_lyrics_no_page">Diese Systemseite gibt es nicht. Nutze den Befehl am Computer.</string>
     <string name="st_lyrics_open_page">Systemseite öffnen</string>
     <string name="st_lyrics_show">Songtext auf Home anzeigen</string>
@@ -514,4 +514,10 @@
     <string name="st_test_popup">Testhinweis zeigen</string>
     <string name="st_backup_title">Sicherung</string>
     <string name="st_classic_photo">Foto wie in der neuen Ansicht</string>
+    <!-- Update 14 -->
+    <string name="st_classic_options">Klassische Ansicht anpassen</string>
+    <string name="st_overlay">Über anderen Apps anzeigen</string>
+    <string name="st_overlay_dialog">Damit Geräte-Hinweise auch über anderen Apps erscheinen, braucht Juke TV diese Erlaubnis. Fehlt die Seite, geht es am Computer mit:\n%1$s</string>
+    <string name="st_overlay_hint">Home drücken, um Juke TV zu öffnen</string>
+    <string name="st_test_later">Jetzt ein Hinweis, in 10 Sekunden noch einer: Wechsle zu einer anderen App.</string>
 </resources>

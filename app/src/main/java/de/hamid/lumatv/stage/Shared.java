@@ -22,6 +22,20 @@ public final class Shared {
 
     public static String photoKey(Context c) { return look(c).wallpaper; }
 
+    public static boolean dateOn(Context c) { return look(c).dateOn; }
+
+    public static boolean inputsHidden(Context c) { return Look.IN_NEVER.equals(look(c).inputsMode); }
+
+    public static boolean night(Context c) {
+        return look(c).night && Sun.isNight(System.currentTimeMillis(), 48.49, 9.21);
+    }
+
+    /** Everything that needs the classic screen rebuilt when it changes. */
+    public static String style(Context c) {
+        Look look = look(c);
+        return accent(c) + "|" + look.iconGlass + look.netIcon + look.dateOn + "|" + look.inputsMode + "|" + look.language;
+    }
+
     /** The photo of the new view, darkened for the rows. Worker thread; null when it cannot be read. */
     public static Bitmap photo(Context c) {
         String id = look(c).wallpaper;

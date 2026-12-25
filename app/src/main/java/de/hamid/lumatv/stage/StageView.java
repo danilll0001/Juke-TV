@@ -81,6 +81,12 @@ public final class StageView extends View {
         void musicChanged();
         /** Shows a sample device card (to check that notices are visible). */
         void testPopup();
+        boolean overlayAllowed();
+        /** Explains and opens "display over other apps" for device notices. */
+        void openOverlayAccess();
+        /** Settings were opened from the classic view and lead back there. */
+        boolean fromClassic();
+        void openClassicOptions();
         /** Looks for a newer release on GitHub. */
         void checkUpdate(boolean manual);
         /** Downloads the newer release and starts the system installer. */
@@ -420,8 +426,17 @@ public final class StageView extends View {
             page = buildPage(top());
             fixPageFocus();
         }
+        if (top() == S_HOME && host.fromClassic()) {
+            host.openClassic();
+            return;
+        }
         if (top() == S_HOME) resumeRotation();
         invalidate();
+    }
+
+    /** The full-screen settings, also used by the classic view. */
+    void openSettings() {
+        if (top() == S_HOME) push(S_SETTINGS);
     }
 
     private static boolean isPage(int screen) {
@@ -753,6 +768,8 @@ public final class StageView extends View {
             frame.lyricTitle = look.lyricsTitle ? "\u266a " + s(R.string.tour_sample_title) : null;
             frame.lyricPrev = s(R.string.tour_sample_prev);
             frame.lyricCur = s(R.string.tour_sample_cur);
+            frame.lyricProgress = (now % 3200) / 3000f;
+            frame.lyricNow = now;
             frame.lyricNext = s(R.string.tour_sample_next);
         }
         final long tourNow = now;
@@ -1385,7 +1402,9 @@ public final class StageView extends View {
         canvas.restoreToCount(save);
         drawPopup(canvas, now);
         // The line being sung changes with the music: redraw four times a second while it shows.
-        if (song != null && song.hasLines() && look.lyricsOn && !saverOn && (screen == S_HOME || screen == S_PANEL)) postInvalidateDelayed(250);
+        if (song != null && song.hasLines() && look.lyricsOn && !saverOn && (screen == S_HOME || screen == S_PANEL)) {
+            postInvalidateDelayed(song.playing() ? 33 : 250);
+        }
         if (dockOff.running(now) || plate.running(now) || plateRow.running(now) || listOff.running(now) || lens.running(now)
                 || allFirst.running(now) || wallFirst.running(now) || edRightFirst.running(now) || fadeFrom != null) {
             postInvalidateOnAnimation();
@@ -1433,10 +1452,35 @@ public final class StageView extends View {
         if (look.lyricsOn && song != null && !storeBuild()) {
             if (look.lyricsTitle) f.lyricTitle = "\u266a " + song.title + (song.artist.isEmpty() ? "" : " \u2013 " + song.artist);
             if (song.hasLines()) {
-                int i = song.index();
-                f.lyricCur = i < 0 ? "\u266a" : song.line(i).isEmpty() ? "\u266a" : song.line(i);
-                f.lyricPrev = song.line(i - 1);
-                f.lyricNext = song.line(i + 1);
+                long at = song.now();
+                int i = song.indexAt(at);
+                f.lyricNow = at;
+                if (i < 0) {
+                    if (song.start(0) - at > 5000) {
+                        f.lyricNotes = true;
+                        f.lyricNext = song.line(0);
+                    } else {
+                        f.lyricCur = song.line(0);
+                        f.lyricProgress = 0f;
+                        f.lyricNext = song.line(1);
+                    }
+                } else {
+                    String line = song.line(i);
+                    long sungEnd = song.start(i) + song.sungLength(i);
+                    // More than a few seconds without words: show that the music plays on.
+                    if (line.isEmpty() || (at - sungEnd > 1500 && song.end(i) - at > 4000)) {
+                        f.lyricNotes = true;
+                        f.lyricPrev = line.isEmpty() ? song.line(i - 1) : line;
+                        f.lyricNext = song.line(i + 1);
+                        f.lyricAge = at - (line.isEmpty() ? song.start(i) : sungEnd + 1500);
+                    } else {
+                        f.lyricCur = line;
+                        f.lyricPrev = song.line(i - 1);
+                        f.lyricNext = song.line(i + 1);
+                        f.lyricProgress = song.sung(i, at);
+                        f.lyricAge = at - song.start(i);
+                    }
+                }
             } else {
                 int why = song.state == Lyrics.NO_INTERNET ? R.string.st_lyr_h_nonet
                         : song.state == Lyrics.SEARCHING ? R.string.st_lyr_h_search
@@ -1731,11 +1775,13 @@ public final class StageView extends View {
                         R.string.st_cat_home, R.string.st_cat_lyrics, R.string.st_cat_devices, R.string.st_cat_network,
                         R.string.st_cat_fx, R.string.st_update_title, R.string.st_cat_about};
                 int[] targets = {S_GENERAL, S_DISPLAY, S_BACKGROUND, S_HOMEHUB, S_LYRICS, S_INPUTS, S_NET, S_FX, S_UPDATE, S_ABOUT};
+                if (host.fromClassic()) p.rowHeight = 62;
                 for (int i = 0; i < titles.length; i++) {
                     if (storeBuild() && targets[i] == S_LYRICS) continue;
                     String title = storeBuild() && targets[i] == S_UPDATE ? s(R.string.st_backup_title) : s(titles[i]);
                     link(sec, title, targets[i]);
                 }
+                if (host.fromClassic()) sec.add(new Page.Opt(s(R.string.st_classic_options), host::openClassicOptions)).forward = true;
                 p.hint = s(R.string.st_hint_open);
                 break;
             }
@@ -2059,7 +2105,15 @@ public final class StageView extends View {
                 Page.Opt popKey = med.add(new Page.Opt(s(R.string.st_popup_key), () -> startCapture(CAP_POPUP)));
                 popKey.description = look.popupKey == 0 ? s(R.string.st_key_none) : keyName(look.popupKey);
                 popKey.forward = true;
-                toggleSection(p, s(R.string.st_popups), look.popups, v -> look.setPopups(v));
+                Page.Opt popups = med.add(new Page.Opt(s(R.string.st_popups), () -> {
+                    if (look.setPopups(!look.popups)) refreshPage(); else host.toast(s(R.string.st_save_failed));
+                }));
+                popups.description = s(look.popups ? R.string.st_on : R.string.st_greeting_off);
+                Page.Opt overlay = med.add(new Page.Opt(s(R.string.st_overlay), host::openOverlayAccess));
+                overlay.description = s(host.overlayAllowed() ? R.string.st_lyrics_access_on : R.string.st_lyrics_access_off);
+                overlay.forward = true;
+                p.rowHeight = 62;
+                p.descHeight = 84;
                 p.hint = s(R.string.st_hint_input);
                 break;
             }

@@ -7,4 +7,6 @@ import android.service.notification.NotificationListenerService;
  * sessions needs an enabled notification listener. No notification is read or stored.
  */
 public final class MediaWatcher extends NotificationListenerService {
+    /** While the listener is bound the process stays alive, so devices are noticed over other apps too. */
+    @Override public void onListenerConnected() { DeviceWatch.get(this); }
 }

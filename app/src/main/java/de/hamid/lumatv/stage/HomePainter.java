@@ -59,6 +59,12 @@ final class HomePainter {
         String emptyText;
         /** The song that is playing; null or empty hides that line. */
         String lyricTitle, lyricPrev, lyricCur, lyricNext;
+        /** 0..1 of the current line already sung (1 also for untimed words). */
+        float lyricProgress = 1f;
+        /** Milliseconds since the current line began, for the glide between lines. */
+        long lyricAge = 100000, lyricNow;
+        /** An instrumental part: dancing notes instead of words. */
+        boolean lyricNotes;
     }
 
     static final class Geom {
@@ -365,15 +371,15 @@ final class HomePainter {
             return;
         }
         boolean glass = f.look.glass();
-        boolean tilesFocus = f.zone == Z_APPS, selected = f.zone == Z_UTIL || f.zone == Z_PREVIEW;
+        boolean tilesFocus = f.zone == Z_APPS, selected = f.zone == Z_PREVIEW;
         float shelfL = geom.x + 16, shelfR = shelfL + geom.shelf;
         float off = rows2 ? 0 : f.off;
         boolean fadeL = geom.broad && off > 0.5f, fadeR = geom.broad && off + geom.shelf < n * geom.pitch - 8 - 0.5f;
         int save = c.save();
         c.clipRect(shelfL, geom.y, shelfR, geom.y + geom.h);
-        if (glass && f.zone != Z_NONE) {
+        if (glass && (f.zone == Z_APPS || f.zone == Z_PREVIEW)) {
             float px = shelfL + f.plate * geom.pitch - off;
-            boolean sel = f.zone == Z_UTIL;
+            boolean sel = false;
             float opacity = f.zone == Z_PREVIEW ? .5f : 1f;
             plate(c, f, px, geom.y + 16 + (rows2 ? f.plateRow * rowPitch : 0), geom.tw, geom.th, 32, opacity, sel);
         }
@@ -502,9 +508,9 @@ final class HomePainter {
             return;
         }
         boolean glass = f.look.glass();
-        boolean rowFocus = f.zone == Z_APPS, remembered = f.zone == Z_UTIL || f.zone == Z_PREVIEW;
+        boolean rowFocus = f.zone == Z_APPS, remembered = f.zone == Z_PREVIEW;
         // Glass plate under the focused row, holding the registered field.
-        if (glass && f.zone != Z_NONE) {
+        if (glass && (f.zone == Z_APPS || f.zone == Z_PREVIEW)) {
             int a = clampInt((int) Math.floor(f.plate), 0, n - 1), b = clampInt(a + 1, 0, n - 1);
             float t = f.plate - a;
             float width = listPlateWidth(f, items.get(a)) * (1 - t) + listPlateWidth(f, items.get(b)) * t;
@@ -667,7 +673,7 @@ final class HomePainter {
      */
     private void drawLyrics(Canvas c, Frame f, float clockBottom) {
         boolean title = f.lyricTitle != null && !f.lyricTitle.isEmpty();
-        boolean words = f.lyricCur != null && !f.lyricCur.isEmpty();
+        boolean words = f.lyricNotes || (f.lyricCur != null && !f.lyricCur.isEmpty());
         if (!title && !words) return;
         Look look = f.look;
         boolean dock = look.dock();
@@ -677,8 +683,9 @@ final class HomePainter {
         float size = LYRIC_SIZES[clampInt(look.lyricsSize, 0, 3)];
         float side = Math.max(24, size * .62f);
         int ink = look.lyricsInk(bright);
-        List<String> current = words ? wrap(homeText(f, Type.DISPLAY, size, -.5f / 48, ink), f.lyricCur, width, 2)
-                : new java.util.ArrayList<>();
+        int grey = bright ? 0x66000000 : 0x6EFFFFFF;
+        List<String> current = f.lyricNotes ? java.util.Collections.singletonList("")
+                : words ? wrap(homeText(f, Type.DISPLAY, size, -.5f / 48, ink), f.lyricCur, width, 2) : new java.util.ArrayList<>();
         boolean prev = words && look.lyricsLines == 3, next = prev;
         float titleH = title ? 46 : 0, lineH = size * 1.3f, sideH = side * 1.55f;
         float bottom = dock ? dock(look.apps, f.items.size(), f.rows2).y - 18
@@ -696,20 +703,44 @@ final class HomePainter {
             if (bright) g.shadow(6, 1, Color2.rgba(255, 248, 236, .5f));
             else g.shadow(8, 2, Color2.rgba(0, 0, 0, .5f));
         }
+        // A new line glides up from below; the old one rises and shrinks above it.
+        float t = Math.max(0f, Math.min(1f, f.lyricAge / 340f));
+        float e = 1f - (1f - t) * (1f - t) * (1f - t);
+        float anchor = dock ? 142 : 1780;
         if (title) {
             lyricLine(c, dock, homeText(f, Type.PRIMARY, 26, 0f, Color2.fade(ink, .82f)), f.lyricTitle, y, 34, width);
             y += titleH;
         }
         if (prev) {
-            lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .55f)), f.lyricPrev, y, sideH, width);
+            float top = y + (1 - e) * sideH, scale = 1 + (1 - e) * (size / side - 1);
+            int save = c.save();
+            c.scale(scale, scale, anchor, top + sideH / 2);
+            lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .9f - .35f * e)), f.lyricPrev, top, sideH, width);
+            c.restoreToCount(save);
             y += sideH;
         }
-        TextPaint big = homeText(f, Type.DISPLAY, size, -.5f / 48, ink);
-        for (String line : current) {
-            lyricLine(c, dock, big, line, y, lineH, width);
-            y += lineH;
+        if (words) {
+            float top = y + (1 - e) * sideH, scale = side / size + e * (1 - side / size);
+            int save = c.save();
+            c.scale(scale, scale, anchor, top);
+            TextPaint big = homeText(f, Type.DISPLAY, size, -.5f / 48, ink);
+            if (f.lyricNotes) {
+                notes(c, dock, big, f.lyricNow, top, lineH, ink);
+            } else {
+                int total = 0;
+                for (String line : current) total += line.length() + 1;
+                float sung = f.lyricProgress * total, used = 0;
+                float ly = top;
+                for (String line : current) {
+                    karaoke(c, dock, big, line, ly, lineH, width, Math.max(0, sung - used), grey, ink);
+                    used += line.length() + 1;
+                    ly += lineH;
+                }
+            }
+            c.restoreToCount(save);
+            y += current.size() * lineH;
         }
-        if (next) lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .55f)), f.lyricNext, y, sideH, width);
+        if (next) lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .5f * e)), f.lyricNext, y, sideH, width);
         g.font(type.manrope(500), 20, 0, 0).clearShadowLayer();
     }
 
@@ -718,6 +749,38 @@ final class HomePainter {
         p.setTextAlign(left ? Paint.Align.LEFT : Paint.Align.RIGHT);
         c.drawText(g.ellipsize(text, width), left ? 142 : 1780, g.baseline(p, top, height), p);
         p.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** The unsung words grey; letter after letter lights up as the line is sung. */
+    private void karaoke(Canvas c, boolean left, TextPaint p, String line, float top, float height, float width,
+                         float sung, int grey, int ink) {
+        String shown = g.ellipsize(line, width);
+        p.setTextAlign(Paint.Align.LEFT);
+        float x = left ? 142 : 1780 - p.measureText(shown);
+        float base = g.baseline(p, top, height);
+        int full = (int) Math.min(shown.length(), sung);
+        if (full < shown.length()) {
+            p.setColor(grey);
+            c.drawText(shown, x, base, p);
+        }
+        p.setColor(ink);
+        if (full > 0) c.drawText(shown, 0, full, x, base, p);
+        float part = sung - full;
+        if (full < shown.length() && part > 0) {
+            p.setAlpha(Math.round(part * Color2.alpha(ink)));
+            c.drawText(shown, full, full + 1, x + p.measureText(shown, 0, full), base, p);
+        }
+        p.setColor(ink);
+    }
+
+    private void notes(Canvas c, boolean left, TextPaint p, long now, float top, float height, int ink) {
+        float w = p.measureText("\u266a"), gap = w * .9f;
+        float x = left ? 142 : 1780 - (3 * w + 2 * gap);
+        for (int i = 0; i < 3; i++) {
+            float wave = (float) Math.sin(now / 260.0 + i * 1.4);
+            p.setColor(Color2.fade(ink, .45f + .275f * (wave + 1)));
+            c.drawText("\u266a", x + i * (w + gap), g.baseline(p, top - wave * 7, height), p);
+        }
     }
 
     /** Greedy word wrap into at most {@code max} lines; the last one may end in an ellipsis. */

@@ -159,46 +159,111 @@ public final class Music {
         }
     }
 
+    /** The title and artist as reported, plus both readings of "Artist - Title" video names. */
+    private static List<String[]> pairs(String title, String artist) {
+        String t = cleanTitle(title);
+        List<String[]> pairs = new ArrayList<>();
+        pairs.add(new String[]{t, firstArtist(artist)});
+        int dash = t.indexOf(" - ");
+        if (dash > 0) {
+            String left = t.substring(0, dash).trim(), right = t.substring(dash + 3).trim();
+            pairs.add(new String[]{right, left});
+            pairs.add(new String[]{left, right});
+        }
+        return pairs;
+    }
+
+    private static String norm(String text) {
+        String t = java.text.Normalizer.normalize(text.toLowerCase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+        t = t.replaceAll("\\([^)]*\\)|\\[[^\\]]*\\]", " ")
+                .replaceAll("\\s-\\s[^-]*(remaster|version|edit|mix|mono|stereo|live).*$", " ")
+                .replaceAll("\\b(feat|ft)\\.?\\s.*$", " ");
+        return t.replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+    }
+
+    private static boolean artistFits(String hit, String wanted) {
+        String h = " " + norm(hit) + " ", w = norm(wanted);
+        if (w.isEmpty() || h.trim().isEmpty()) return false;
+        if (h.contains(" " + w + " ") || (" " + w + " ").contains(h)) return true;
+        // YouTube channels write names together ("HeleneFischerVEVO").
+        String joined = w.replace(" ", "");
+        if (joined.length() >= 5 && h.replace(" ", "").contains(joined)) return true;
+        for (String word : w.split(" ")) if (word.length() >= 4 && h.contains(" " + word + " ")) return true;
+        return false;
+    }
+
     /**
-     * Asks LRCLIB (lrclib.net) for the words, from the exact entry to looser searches. Only artist, title,
-     * album and length are sent.
+     * How well a found entry fits, lower is better; -1 when it is another song. The title has to match
+     * exactly (after removing extras), and the artist too unless the length matches to two seconds.
+     */
+    private static double score(org.json.JSONObject hit, List<String[]> pairs, long seconds) {
+        double length = hit.optDouble("duration", 0);
+        double off = seconds > 0 && length > 0 ? Math.abs(length - seconds) : -1;
+        if (off > 12) return -1;
+        String name = hit.optString("trackName", hit.optString("name", "")), by = hit.optString("artistName", "");
+        if (name.isEmpty()) return -1;
+        String title = norm(name).replace(" ", "");
+        for (String[] pair : pairs) {
+            if (title.isEmpty() || !title.equals(norm(pair[0]).replace(" ", ""))) continue;
+            if (artistFits(by, pair[1])) return off < 0 ? 3 : off;
+            if (off >= 0 && off <= 2) return off + 5;
+        }
+        return -1;
+    }
+
+    private static String text(org.json.JSONObject hit, String key) {
+        String value = hit.optString(key, "");
+        return "null".equals(value) ? "" : value;
+    }
+
+    /**
+     * Looks the words up in three open sources: LRCLIB (lrclib.net), Lastwave Lyrics (clashgram.org) and,
+     * for plain text only, lyrics.ovh. Only artist, title, album and length are sent.
      */
     private void fetchLyrics(final Lyrics wanted) {
         net.execute(() -> {
-            String title = cleanTitle(wanted.title), artist = firstArtist(wanted.artist);
+            List<String[]> pairs = pairs(wanted.title, wanted.artist);
             long seconds = Math.round(wanted.durationMs / 1000.0);
-            List<String> queries = new ArrayList<>();
+            List<String> urls = new ArrayList<>();
             if (seconds > 0 && !wanted.album.isEmpty()) {
-                queries.add("get-cached?track_name=" + encode(wanted.title) + "&artist_name=" + encode(wanted.artist)
-                        + "&album_name=" + encode(wanted.album) + "&duration=" + seconds);
+                urls.add("https://lrclib.net/api/get-cached?track_name=" + encode(wanted.title) + "&artist_name="
+                        + encode(wanted.artist) + "&album_name=" + encode(wanted.album) + "&duration=" + seconds);
             }
-            queries.add("search?track_name=" + encode(title) + "&artist_name=" + encode(artist));
-            queries.add("search?q=" + encode((artist + " " + title).trim()));
-            int dash = title.indexOf(" - ");
-            if (dash > 0) {
-                queries.add("search?track_name=" + encode(title.substring(dash + 3)) + "&artist_name=" + encode(title.substring(0, dash)));
+            for (String[] pair : pairs) {
+                urls.add("https://lrclib.net/api/search?track_name=" + encode(pair[0]) + "&artist_name=" + encode(pair[1]));
+            }
+            urls.add("https://lrclib.net/api/search?q=" + encode((pairs.get(0)[1] + " " + pairs.get(0)[0]).trim()));
+            for (String[] pair : pairs.subList(0, Math.min(2, pairs.size()))) {
+                urls.add("https://clashgram.org/api/get?track_name=" + encode(pair[0]) + "&artist_name=" + encode(pair[1])
+                        + (seconds > 0 ? "&duration=" + seconds : ""));
             }
             String synced = null, plain = null;
+            double best = Double.MAX_VALUE;
             boolean offline = false;
-            for (String query : queries) {
+            for (String url : urls) {
                 try {
-                    String body = StageActivity.httpGet("https://lrclib.net/api/" + query, AGENT, 15000);
+                    String body = StageActivity.httpGet(url, AGENT, 12000);
                     if (body == null) continue;
                     org.json.JSONArray hits = body.trim().startsWith("[") ? new org.json.JSONArray(body)
                             : new org.json.JSONArray().put(new org.json.JSONObject(body));
-                    double best = Double.MAX_VALUE;
                     for (int i = 0; i < hits.length(); i++) {
                         org.json.JSONObject hit = hits.getJSONObject(i);
+                        double fit = score(hit, pairs, seconds);
+                        if (fit < 0) continue;
                         double length = hit.optDouble("duration", 0);
-                        double off = seconds > 0 && length > 0 ? Math.abs(length - seconds) : 0;
-                        if (off > 12) continue;
-                        String timed = hit.optString("syncedLyrics", "");
-                        if (!timed.isEmpty() && !"null".equals(timed) && off < best) {
+                        boolean sameCut = seconds <= 0 || length <= 0 || Math.abs(length - seconds) <= 4;
+                        String timed = text(hit, "syncedLyrics");
+                        if (!timed.isEmpty() && sameCut && fit < best) {
                             synced = timed;
-                            best = off;
+                            best = fit;
                         }
-                        String text = hit.optString("plainLyrics", "");
-                        if (plain == null && !text.isEmpty() && !"null".equals(text)) plain = text;
+                        if (plain == null) {
+                            String words = text(hit, "plainLyrics");
+                            // Time stamps of another cut would run off; keep only its words.
+                            if (words.isEmpty() && !timed.isEmpty()) words = timed.replaceAll("\\[[^\\]]*\\]", "");
+                            if (!words.trim().isEmpty()) plain = words;
+                        }
                     }
                 } catch (java.io.IOException unreachable) {
                     offline = true;
@@ -206,6 +271,23 @@ public final class Music {
                     // Try the next way of asking.
                 }
                 if (synced != null) break;
+            }
+            if (synced == null && plain == null) {
+                for (String[] pair : pairs) {
+                    if (pair[1].isEmpty() || plain != null) continue;
+                    try {
+                        String body = StageActivity.httpGet("https://api.lyrics.ovh/v1/" + encode(pair[1]).replace("+", "%20")
+                                + "/" + encode(pair[0]).replace("+", "%20"), AGENT, 12000);
+                        if (body == null) continue;
+                        String words = new org.json.JSONObject(body).optString("lyrics", "")
+                                .replaceFirst("^Paroles de la chanson[^\\n]*\\n", "").trim();
+                        if (!words.isEmpty()) plain = words;
+                    } catch (java.io.IOException unreachable) {
+                        offline = true;
+                    } catch (org.json.JSONException | RuntimeException broken) {
+                        // No words from here.
+                    }
+                }
             }
             final String timed = synced, untimed = plain;
             final boolean failed = offline;
