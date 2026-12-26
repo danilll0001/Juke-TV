@@ -84,6 +84,10 @@ public final class StageView extends View {
         boolean overlayAllowed();
         /** Explains and opens "display over other apps" for device notices. */
         void openOverlayAccess();
+        /** Shows the words of the current song earlier (negative) or later. */
+        void shiftLyrics(int ms);
+        /** Leaves the classic view for the Juke view. */
+        void openNewView();
         /** Settings were opened from the classic view and lead back there. */
         boolean fromClassic();
         void openClassicOptions();
@@ -373,7 +377,7 @@ public final class StageView extends View {
         homeVisible = visible;
         if (visible) {
             lastInput = SystemClock.uptimeMillis();
-            if (top() == S_HOME && look.tourDone() < TOUR_VERSION) startTour(Math.max(0, look.tourStep()));
+            if (top() == S_HOME && !host.fromClassic() && look.tourDone() < TOUR_VERSION) startTour(Math.max(0, look.tourStep()));
             if (look.recentFirst && top() == S_HOME) { rebuildHome(); homeIndex = 0; syncHomeScroll(false); }
             resumeRotation();
             scheduleSaverCheck();
@@ -572,12 +576,34 @@ public final class StageView extends View {
     private static final int TOUR_STEPS = 15;
     private static final int T_VIEW = 2, T_PHOTOS = 6, T_INPUTS = 7, T_NET = 8, T_SOUND = 9, T_ANIM = 10, T_POPUPS = 11,
             T_LYRICS = 12, T_PANEL = 13;
+    private static final int T_KEYS = 15;
+    private static final int[] FULL_FLOW = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14};
+    private static final int[] CLASSIC_FLOW = {0, 1, 4, 3, 5, 6, 7, 8, 11, 12, T_KEYS, 14};
+    private boolean classicTour;
+
+    private int[] flow() { return classicTour ? CLASSIC_FLOW : FULL_FLOW; }
+
+    private int stepId() { return flow()[Math.max(0, Math.min(flow().length - 1, tourStep))]; }
+
+    private int classicBody(int id) {
+        return id == 0 ? R.string.tour_cb0 : id == T_PHOTOS ? R.string.tour_cb6 : id == T_POPUPS ? R.string.tour_cb11
+                : id == 14 ? R.string.tour_cb14 : TOUR_BODIES[id];
+    }
+
+    void startClassicTour() {
+        goHome();
+        if (top() == S_TOUR) stack.remove(stack.size() - 1);
+        tourStep = -1;
+        classicTour = true;
+        startTour(0);
+    }
+
     private static final int[] TOUR_TITLES = {R.string.tour_t0, R.string.tour_t1, R.string.tour_t2, R.string.tour_t3,
             R.string.tour_t4, R.string.tour_t5, R.string.tour_t6, R.string.tour_t7, R.string.tour_t8, R.string.tour_t9,
-            R.string.tour_t10, R.string.tour_t11, R.string.tour_t14, R.string.tour_t12, R.string.tour_t13};
+            R.string.tour_t10, R.string.tour_t11, R.string.tour_t14, R.string.tour_t12, R.string.tour_t13, R.string.tour_t15};
     private static final int[] TOUR_BODIES = {R.string.tour_b0, R.string.tour_b1, R.string.tour_b2, R.string.tour_b3,
             R.string.tour_b4, R.string.tour_b5, R.string.tour_b6, R.string.tour_b7, R.string.tour_b8, R.string.tour_b9,
-            R.string.tour_b10, R.string.tour_b11, R.string.tour_b14, R.string.tour_b12, R.string.tour_b13};
+            R.string.tour_b10, R.string.tour_b11, R.string.tour_b14, R.string.tour_b12, R.string.tour_b13, R.string.tour_b15};
 
     private void startTour(int step) {
         if (top() == S_TOUR || tourStep >= 0) return;
@@ -589,17 +615,28 @@ public final class StageView extends View {
 
     private void goStep(int step) {
         // The Play build has no lyrics, so its introduction skips that step.
-        if (step == T_LYRICS && storeBuild()) step += step > tourStep ? 1 : -1;
-        tourStep = Math.max(0, Math.min(TOUR_STEPS - 1, step));
+        int[] steps = flow();
+        int at = Math.max(0, Math.min(steps.length - 1, step));
+        if (steps[at] == T_LYRICS && storeBuild()) at += at > tourStep ? 1 : -1;
+        tourStep = Math.max(0, Math.min(steps.length - 1, at));
         tourAt = SystemClock.uptimeMillis();
         tourBlipAt = 0;
         tourFocus = -1;
-        look.setTourStep(tourStep);
+        if (!classicTour) look.setTourStep(tourStep);
         invalidate();
     }
 
     /** Ends the introduction (finished or skipped) and remembers it; a chosen classic view starts now. */
     private void closeTour() {
+        if (classicTour) {
+            classicTour = false;
+            look.setClassicTourDone();
+            tourStep = -1;
+            if (top() == S_TOUR) stack.remove(stack.size() - 1);
+            invalidate();
+            host.openClassic();
+            return;
+        }
         boolean classic = tourClassic;
         look.setTourDone(TOUR_VERSION);
         look.setTourStep(-1);
@@ -669,7 +706,7 @@ public final class StageView extends View {
             case T_PHOTOS:
                 list.add(opt(s(R.string.tour_next_photo), false, () -> showWallpaper(nextWallId(look.wallpaper))));
                 list.add(opt(s(R.string.st_photos_pick), false, host::pickPhotos));
-                list.add(opt(s(R.string.tour_slideshow), false, this::startSaverDemo));
+                if (!classicTour) list.add(opt(s(R.string.tour_slideshow), false, this::startSaverDemo));
                 break;
             case T_INPUTS:
                 list.add(opt(s(R.string.tour_show), !Look.IN_NEVER.equals(look.inputsMode), () -> look.setInputsMode(Look.IN_ALWAYS)));
@@ -705,7 +742,7 @@ public final class StageView extends View {
             case T_POPUPS:
                 list.add(opt(s(R.string.st_on), look.popups, () -> look.setPopups(true)));
                 list.add(opt(s(R.string.st_greeting_off), !look.popups, () -> look.setPopups(false)));
-                list.add(opt(s(R.string.tour_key, keyName(look.popupKey)), false, () -> startCapture(CAP_POPUP)));
+                if (!classicTour) list.add(opt(s(R.string.tour_key, keyName(look.popupKey)), false, () -> startCapture(CAP_POPUP)));
                 break;
             case T_LYRICS:
                 list.add(opt(s(R.string.st_on), look.lyricsOn, () -> look.setLyricsOn(true)));
@@ -717,7 +754,7 @@ public final class StageView extends View {
             default:
                 break;
         }
-        if (step == TOUR_STEPS - 1) {
+        if (tourStep == flow().length - 1) {
             TourPainter.Option done = opt(s(R.string.tour_finish), false, this::closeTour);
             done.nav = true;
             list.add(done);
@@ -742,10 +779,12 @@ public final class StageView extends View {
         ensureBackdrop();
         sheet.background(c, look, scene);
         c.drawColor(0x66000000);
-        List<TourPainter.Option> options = tourOptions(tourStep);
+        List<TourPainter.Option> options = tourOptions(stepId());
         tourPainter.layout(look, options);
         if (tourFocus < 0 || tourFocus >= options.size()) tourFocus = firstNav(options);
-        String title = s(TOUR_TITLES[tourStep]), body = s(TOUR_BODIES[tourStep]);
+        int id = stepId();
+        String title = s(classicTour && id == 0 ? R.string.tour_ct0 : TOUR_TITLES[id]);
+        String body = s(classicTour ? classicBody(id) : TOUR_BODIES[id]);
         int total = title.length() + body.length();
         long since = now - tourAt;
         int shown = look.motion ? (int) Math.min(total, Math.max(0, (since - 350) / 26)) : total;
@@ -755,8 +794,8 @@ public final class StageView extends View {
         }
         // The real Home, small, on the right: it follows every choice at once.
         HomePainter.Frame frame = homeFrame(HomePainter.Z_NONE, scene, backdrop, now);
-        if (tourStep == T_INPUTS || tourStep == T_NET) {
-            int want = tourStep == T_INPUTS ? HomePainter.UTIL_INPUTS : HomePainter.UTIL_NET;
+        if (stepId() == T_INPUTS || stepId() == T_NET) {
+            int want = stepId() == T_INPUTS ? HomePainter.UTIL_INPUTS : HomePainter.UTIL_NET;
             for (int i = 0; i < frame.utilKinds.length; i++) {
                 if (frame.utilKinds[i] == want) {
                     frame.zone = HomePainter.Z_UTIL;
@@ -764,11 +803,11 @@ public final class StageView extends View {
                 }
             }
         }
-        if (tourStep == T_LYRICS && look.lyricsOn) {
+        if (stepId() == T_LYRICS && look.lyricsOn) {
             frame.lyricTitle = look.lyricsTitle ? "\u266a " + s(R.string.tour_sample_title) : null;
             frame.lyricPrev = s(R.string.tour_sample_prev);
             frame.lyricCur = s(R.string.tour_sample_cur);
-            frame.lyricProgress = (now % 3200) / 3000f;
+            frame.lyricSung = (now % 3200) / 3000f * frame.lyricCur.length();
             frame.lyricNow = now;
             frame.lyricNext = s(R.string.tour_sample_next);
         }
@@ -776,28 +815,35 @@ public final class StageView extends View {
         android.text.TextPaint caption = gfx.font(type.home(look.font, Type.PRIMARY), 24, 0f, 0xB3F6F1E7);
         c.drawText(s(R.string.tour_preview), 960, gfx.baseline(caption, 238, 32), caption);
         sheet.preview(c, SheetPainter.Ink.of(look), frame, 960, 287, 900f / 1920f, canvas -> tourOverlay(canvas, tourNow));
-        tourPainter.draw(c, look, now, since, title, body, shown, shown < total, options, tourFocus, tourStep, TOUR_STEPS);
+        tourPainter.draw(c, look, now, since, title, body, shown, shown < total, options, tourFocus, tourStep, flow().length);
         postInvalidateOnAnimation();
     }
 
     /** Things drawn on top of the small Home: the classic sketch, the panel, a device card. */
     private void tourOverlay(Canvas c, long now) {
         long since = now - tourAt;
-        if (tourStep == T_VIEW && tourClassic) {
+        if (classicTour) {
             drawClassicSketch(c);
-        } else if (tourStep == T_ANIM) {
+            if (stepId() == T_POPUPS && look.popups) {
+                drawCard(c, "usb", s(R.string.st_pop_usb), s(R.string.st_overlay_hint), 1f, 1920 - 40 - 600, 36);
+            }
+            return;
+        }
+        if (stepId() == T_VIEW && tourClassic) {
+            drawClassicSketch(c);
+        } else if (stepId() == T_ANIM) {
             int level = look.motion ? look.animLevel : 0;
             float duration = level == 0 ? 180f : level == 2 ? 420f : 300f;
             long phase = (now - tourAt) % 3600;
             boolean closing = phase >= 2800;
             float t = closing ? 1f - (phase - 2800) / 300f : Math.min(1f, phase / duration);
             drawPanelAt(c, closing ? 99999 : phase, level, Math.max(0f, t), easeFor(level, t));
-        } else if (tourStep == T_PANEL) {
+        } else if (stepId() == T_PANEL) {
             int level = look.motion ? look.animLevel : 0;
             float duration = level == 0 ? 180f : level == 2 ? 420f : 300f;
             float t = Math.min(1f, since / duration);
             drawPanelAt(c, since, level, t, easeFor(level, t));
-        } else if (tourStep == T_POPUPS && look.popups) {
+        } else if (stepId() == T_POPUPS && look.popups) {
             drawCard(c, "usb", s(R.string.st_pop_usb), s(R.string.st_pop_hint_key, keyName(look.popupKey)), 1f, 1920 - 40 - 600, 36);
         }
     }
@@ -816,29 +862,46 @@ public final class StageView extends View {
     private void drawClassicSketch(Canvas c) {
         android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         c.drawColor(0xFF15120F);
-        android.text.TextPaint title = gfx.font(type.home(look.font, Type.CLOCK), 64, 0f, 0xFFF1E7D3);
-        c.drawText(s(R.string.menu_title), 120, gfx.baseline(title, 70, 84), title);
-        c.drawText(clock, 1920 - 120 - title.measureText(clock), gfx.baseline(title, 70, 84), title);
+        if (scene != null && scene.picture != null) {
+            paint.setFilterBitmap(true);
+            c.drawBitmap(scene.picture, null, new android.graphics.RectF(0, 0, 1920, 1080), paint);
+            c.drawColor(0x73000000);
+        }
+        int accent = look.accentOn() ? look.accentColor(false) : 0xFFF1E7D3;
+        boolean glass = look.iconGlass;
+        android.text.TextPaint title = gfx.font(type.home(look.font, Type.CLOCK), 76, 0f, accent);
+        c.drawText(clock, 120, gfx.baseline(title, 70, 92), title);
+        android.text.TextPaint small = gfx.font(type.home(look.font, Type.PRIMARY), 30, 0f, accent);
+        c.drawText(date, 120, gfx.baseline(small, 166, 40), small);
+        if (stepId() == T_LYRICS && look.lyricsOn) {
+            android.text.TextPaint words = gfx.font(type.home(look.font, Type.PRIMARY), 38, 0f, look.lyricsInk(false));
+            c.drawText(s(R.string.tour_sample_cur), 560, gfx.baseline(words, 110, 48), words);
+        }
+        int icons = 1 + (Look.IN_NEVER.equals(look.inputsMode) ? 0 : 1) + (look.netIcon ? 1 : 0);
+        for (int i = 0; i < icons; i++) {
+            paint.setColor(i == icons - 1 && stepId() == T_KEYS ? accent : 0x40F1E7D3);
+            c.drawCircle(1800 - i * 96, 116, 34, paint);
+        }
         for (int row = 0; row < 3; row++) {
-            float y = 250 + row * 270;
-            paint.setColor(0x66F1E7D3);
-            c.drawRoundRect(120, y, 120 + 280, y + 22, 11, 11, paint);
+            float y = 280 + row * 262;
+            paint.setColor(accent);
+            c.drawRoundRect(120, y, 360, y + 20, 10, 10, paint);
             for (int i = 0; i < 6; i++) {
-                float x = 120 + i * 270;
-                paint.setColor(row == 0 && i == 0 ? 0xFFD9A441 : 0x33F1E7D3);
-                c.drawRoundRect(x - (row == 0 && i == 0 ? 6 : 0), y + 50 - (row == 0 && i == 0 ? 6 : 0),
-                        x + 246 + (row == 0 && i == 0 ? 6 : 0), y + 50 + 156 + (row == 0 && i == 0 ? 6 : 0), 22, 22, paint);
-                paint.setColor(0xFF15120F);
-                c.drawRoundRect(x + 4, y + 54, x + 242, y + 202, 18, 18, paint);
-                paint.setColor(0x24F1E7D3);
-                c.drawRoundRect(x + 4, y + 54, x + 242, y + 202, 18, 18, paint);
+                float x = 120 + i * 282;
+                boolean focus = row == 0 && i == 0;
+                if (focus) {
+                    paint.setColor(accent);
+                    c.drawRoundRect(x - 7, y + 43, x + 265, y + 213, 24, 24, paint);
+                }
+                paint.setColor(glass ? 0x3DFFFFFF : 0xFF221E1A);
+                c.drawRoundRect(x, y + 50, x + 258, y + 206, 18, 18, paint);
             }
         }
     }
 
     private void tourKey(int key) {
         if (tourStep < 0) return;
-        List<TourPainter.Option> options = tourOptions(tourStep);
+        List<TourPainter.Option> options = tourOptions(stepId());
         tourPainter.layout(look, options);
         if (tourFocus < 0 || tourFocus >= options.size()) tourFocus = firstNav(options);
         if (key == KeyEvent.KEYCODE_DPAD_CENTER) {
@@ -1063,6 +1126,25 @@ public final class StageView extends View {
     }
 
     /** A list of the screensaver times; it keeps the last time when it is switched off and on again. */
+    private String shiftText(int ms) {
+        return String.format(java.util.Locale.getDefault(), "%+.1f s", ms / 1000f);
+    }
+
+    private void chooseShift() {
+        if (song == null) return;
+        final int[] values = {-5000, -3000, -2000, -1000, -500, 0, 500, 1000, 2000, 3000, 5000};
+        String[] names = new String[values.length];
+        int checked = 5;
+        for (int i = 0; i < values.length; i++) {
+            names[i] = shiftText(values[i]);
+            if (values[i] == song.userShift) checked = i;
+        }
+        host.choose(s(R.string.st_lyr_shift_title), names, checked, which -> {
+            if (song != null) host.shiftLyrics(values[which] - (int) song.userShift);
+            refreshPage();
+        });
+    }
+
     private void chooseSaver() {
         final int[] values = Look.SAVER_CHOICES;
         String[] names = new String[values.length];
@@ -1451,36 +1533,15 @@ public final class StageView extends View {
         f.netGlyph = netGlyph();
         if (look.lyricsOn && song != null && !storeBuild()) {
             if (look.lyricsTitle) f.lyricTitle = "\u266a " + song.title + (song.artist.isEmpty() ? "" : " \u2013 " + song.artist);
-            if (song.hasLines()) {
-                long at = song.now();
-                int i = song.indexAt(at);
-                f.lyricNow = at;
-                if (i < 0) {
-                    if (song.start(0) - at > 5000) {
-                        f.lyricNotes = true;
-                        f.lyricNext = song.line(0);
-                    } else {
-                        f.lyricCur = song.line(0);
-                        f.lyricProgress = 0f;
-                        f.lyricNext = song.line(1);
-                    }
-                } else {
-                    String line = song.line(i);
-                    long sungEnd = song.start(i) + song.sungLength(i);
-                    // More than a few seconds without words: show that the music plays on.
-                    if (line.isEmpty() || (at - sungEnd > 1500 && song.end(i) - at > 4000)) {
-                        f.lyricNotes = true;
-                        f.lyricPrev = line.isEmpty() ? song.line(i - 1) : line;
-                        f.lyricNext = song.line(i + 1);
-                        f.lyricAge = at - (line.isEmpty() ? song.start(i) : sungEnd + 1500);
-                    } else {
-                        f.lyricCur = line;
-                        f.lyricPrev = song.line(i - 1);
-                        f.lyricNext = song.line(i + 1);
-                        f.lyricProgress = song.sung(i, at);
-                        f.lyricAge = at - song.start(i);
-                    }
-                }
+            Lyrics.Moment m = song.moment();
+            if (m != null) {
+                f.lyricCur = m.cur;
+                f.lyricPrev = m.prev;
+                f.lyricNext = m.next;
+                f.lyricSung = m.sung;
+                f.lyricAge = m.age;
+                f.lyricNow = m.at;
+                f.lyricNotes = m.notes;
             } else {
                 int why = song.state == Lyrics.NO_INTERNET ? R.string.st_lyr_h_nonet
                         : song.state == Lyrics.SEARCHING ? R.string.st_lyr_h_search
@@ -1677,6 +1738,7 @@ public final class StageView extends View {
                 w.thumb = look.wallpaper;
                 w.forward = true;
                 w.enabled = look.photo();
+                if (!host.fromClassic()) {
                 Page.Section rot = p.section(s(R.string.st_rotation), false);
                 Page.Opt r = rot.add(new Page.Opt(rotationName(look.rotation), () -> push(S_ROTATION)));
                 r.forward = true;
@@ -1685,6 +1747,7 @@ public final class StageView extends View {
                 Page.Opt show = rot.add(new Page.Opt(s(R.string.st_slideshow), () -> push(S_SLIDESHOW)));
                 show.forward = true;
                 show.alignWithSwatch = true;
+                }
                 Page.Opt own = p.section(null, false).add(new Page.Opt(s(R.string.st_own_bg), host::pickWallpaperPhoto));
                 own.description = s(R.string.st_own_bg_desc);
                 own.forward = true;
@@ -1768,7 +1831,7 @@ public final class StageView extends View {
                 break;
             }
             case S_SETTINGS: {
-                p = wide(screen, s(R.string.menu_title), s(R.string.st_settings));
+                p = wide(screen, s(R.string.menu_title), s(host.fromClassic() ? R.string.st_settings_classic : R.string.st_settings));
                 p.rowHeight = 68;
                 Page.Section sec = p.section(null, false);
                 int[] titles = {R.string.st_cat_general, R.string.st_cat_display, R.string.st_cat_background,
@@ -1778,8 +1841,10 @@ public final class StageView extends View {
                 if (host.fromClassic()) p.rowHeight = 62;
                 for (int i = 0; i < titles.length; i++) {
                     if (storeBuild() && targets[i] == S_LYRICS) continue;
+                    // The classic view has no dock, panel or animations to set up.
+                    if (host.fromClassic() && (targets[i] == S_HOMEHUB || targets[i] == S_FX)) continue;
                     String title = storeBuild() && targets[i] == S_UPDATE ? s(R.string.st_backup_title) : s(titles[i]);
-                    link(sec, title, targets[i]);
+                    link(sec, title, host.fromClassic() && targets[i] == S_DISPLAY ? S_STYLE : targets[i]);
                 }
                 if (host.fromClassic()) sec.add(new Page.Opt(s(R.string.st_classic_options), host::openClassicOptions)).forward = true;
                 p.hint = s(R.string.st_hint_open);
@@ -1792,8 +1857,10 @@ public final class StageView extends View {
                 link(sec, s(R.string.st_clock), S_CLOCK);
                 link(sec, s(R.string.st_greeting), S_GREETING).description = !look.greetingOn() ? s(R.string.st_greeting_off)
                         : look.userName().isEmpty() ? s(R.string.st_name_none) : look.userName();
-                sec.add(new Page.Opt(s(R.string.st_classic), host::openClassic));
+                if (host.fromClassic()) sec.add(new Page.Opt(s(R.string.st_juke_view), host::openNewView));
+                else sec.add(new Page.Opt(s(R.string.st_classic), host::openClassic));
                 sec.add(new Page.Opt(s(R.string.st_tv_settings), host::openTvSettings));
+                if (!host.fromClassic()) {
                 Page.Opt key = sec.add(new Page.Opt(s(R.string.st_panel_key), () -> startCapture(CAP_PANEL)));
                 key.description = look.panelKey == 0 ? s(R.string.st_key_menu_only) : s(R.string.st_key_current, keyName(look.panelKey));
                 key.forward = true;
@@ -1802,7 +1869,12 @@ public final class StageView extends View {
                         if (look.setPanelKey(0)) refreshPage(); else host.toast(s(R.string.st_save_failed));
                     }));
                 }
+                }
                 Page.Opt again = sec.add(new Page.Opt(s(R.string.st_tour_again), () -> {
+                    if (host.fromClassic()) {
+                        startClassicTour();
+                        return;
+                    }
                     look.setTourDone(0);
                     startTour(0);
                 }));
@@ -1899,6 +1971,7 @@ public final class StageView extends View {
                 status.description = netOnline ? s(R.string.st_net_online) : s(R.string.st_net_offline);
                 status.enabled = false;
                 sec.add(new Page.Opt(s(R.string.st_net_settings), host::openNetworkSettings));
+                if (!host.fromClassic()) {
                 toggleSection(p, s(R.string.st_weather_auto), look.weatherAuto, v -> {
                     boolean saved = look.setWeatherAuto(v);
                     if (saved) host.weatherAutoChanged();
@@ -1911,6 +1984,7 @@ public final class StageView extends View {
                 Page.Opt refresh = wsec.add(new Page.Opt(s(R.string.st_weather_refresh), host::refreshWeatherNow));
                 String weatherNow = host.weatherText();
                 refresh.description = weatherNow.isEmpty() ? s(R.string.st_weather_none) : weatherNow;
+                }
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
@@ -1967,6 +2041,11 @@ public final class StageView extends View {
                 access.description = host.notificationAccess() ? s(R.string.st_lyrics_access_on) : s(R.string.st_lyrics_access_off);
                 access.forward = true;
                 link(sec, s(R.string.st_lyrics_look), S_LYRLOOK);
+                Page.Opt shift = sec.add(new Page.Opt(s(R.string.st_lyr_shift), this::chooseShift));
+                shift.description = song == null ? s(R.string.st_lyr_idle) : shiftText((int) song.userShift);
+                shift.enabled = song != null;
+                p.rowHeight = 62;
+                p.descHeight = 90;
                 p.hint = s(R.string.st_hint_apply);
                 break;
             }
@@ -2102,9 +2181,11 @@ public final class StageView extends View {
                 HomeItem chosen = look.mediaPackage() == null ? null : byKey.get(look.mediaPackage());
                 mediaOpt.description = chosen != null ? chosen.label : s(R.string.st_media_none);
                 mediaOpt.forward = true;
+                if (!host.fromClassic()) {
                 Page.Opt popKey = med.add(new Page.Opt(s(R.string.st_popup_key), () -> startCapture(CAP_POPUP)));
                 popKey.description = look.popupKey == 0 ? s(R.string.st_key_none) : keyName(look.popupKey);
                 popKey.forward = true;
+                }
                 Page.Opt popups = med.add(new Page.Opt(s(R.string.st_popups), () -> {
                     if (look.setPopups(!look.popups)) refreshPage(); else host.toast(s(R.string.st_save_failed));
                 }));
@@ -2677,6 +2758,16 @@ public final class StageView extends View {
         }
         if (swallowKey == event.getKeyCode()) {
             if (event.getAction() == KeyEvent.ACTION_UP) swallowKey = -1;
+            return true;
+        }
+        // Channel up and down move the words of the current song earlier or later.
+        int channel = event.getKeyCode() == KeyEvent.KEYCODE_CHANNEL_UP ? -500
+                : event.getKeyCode() == KeyEvent.KEYCODE_CHANNEL_DOWN ? 500 : 0;
+        if (channel != 0 && top() == S_HOME && song != null && song.hasLines()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                host.shiftLyrics(channel);
+                host.toast(s(R.string.st_lyr_shift_now, shiftText((int) song.userShift)));
+            }
             return true;
         }
         if (look.panelKey != 0 && event.getKeyCode() == look.panelKey && (top() == S_HOME || top() == S_PANEL)) {

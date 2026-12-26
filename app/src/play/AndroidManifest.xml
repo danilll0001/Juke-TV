@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Google Play: apps update only through Play, so no own installer; no lyrics, so no notification access. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <!-- No background service in the Play build, so no special declaration is needed. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
     <application>
         <activity android:name=".stage.StageActivity" android:exported="true"
             android:launchMode="singleTask"
@@ -15,5 +18,7 @@
             </intent-filter>
         </activity>
         <service android:name="de.hamid.lumatv.stage.MediaWatcher" tools:node="remove" />
+        <service android:name="de.hamid.lumatv.stage.DeviceService" tools:node="remove" />
+        <receiver android:name="de.hamid.lumatv.stage.BootReceiver" tools:node="remove" />
     </application>
 </manifest>

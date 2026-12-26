@@ -10,7 +10,7 @@ Ins Internet geht nur, was eine Funktion braucht:
 - Wetter: Koordinaten des Ortes an api.open-meteo.com; bei „Ort automatisch finden“ sieht ipwho.is deine IP-Adresse; bei der Stadtsuche geht der eingetippte Name an geocoding-api.open-meteo.com.
 - Nur in der Version außerhalb von Google Play: Update-Prüfung bei api.github.com und, wenn eingeschaltet, Songtexte von lrclib.net, clashgram.org und lyrics.ovh (Künstler, Titel, Album, Länge).
 
-Berechtigungen: „Über anderen Apps anzeigen“ (Geräte-Hinweise, nur wenn du sie erlaubst), Fotos (eigene Hintergründe), Bluetooth (Hinweis bei verbundenen Geräten), nur außerhalb von Google Play der Benachrichtigungs-Zugriff (um das laufende Lied zu erkennen; Benachrichtigungen werden nicht gelesen oder gespeichert).
+Berechtigungen: „Über anderen Apps anzeigen“ und ein Hintergrunddienst mit Start beim Einschalten (Geräte-Hinweise, nur wenn du sie erlaubst), Fotos (eigene Hintergründe), Bluetooth (Hinweis bei verbundenen Geräten), nur außerhalb von Google Play der Benachrichtigungs-Zugriff (um das laufende Lied zu erkennen; Benachrichtigungen werden nicht gelesen oder gespeichert).
 
 ## English
 Juke TV has no accounts, no ads and no analytics. The developer receives no data. Settings, names and chosen photos stay on the TV.

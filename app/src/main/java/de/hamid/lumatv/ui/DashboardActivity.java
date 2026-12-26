@@ -112,7 +112,7 @@ public final class DashboardActivity extends Activity {
         toast(title);
         return true;
     };
-    private TextView lyric;
+    private de.hamid.lumatv.stage.LyricView lyric;
     private de.hamid.lumatv.stage.Music music;
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private TextClock clock;
@@ -226,6 +226,11 @@ public final class DashboardActivity extends Activity {
             recreate();
             return;
         }
+        if (!de.hamid.lumatv.stage.Shared.classicTourDone(this)) {
+            startActivity(new Intent(this, de.hamid.lumatv.stage.StageActivity.class).putExtra("juke_tour", true));
+            return;
+        }
+        if (lyric != null) lyric.refresh();
         paintWallpaper();
         de.hamid.lumatv.stage.DeviceWatch watch = de.hamid.lumatv.stage.DeviceWatch.get(this);
         watch.attach(front);
@@ -362,11 +367,7 @@ public final class DashboardActivity extends Activity {
         LinearLayout.LayoutParams dateLp = wrap();
         dateLp.topMargin = dp(6);
         hero.addView(date, dateLp);
-        lyric = text("", 16, ink(Palette.IVORY_SOFT), null);
-        lyric.setTypeface(mincho);
-        lyric.setMaxLines(2);
-        lyric.setMaxWidth(dp(520));
-        lyric.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        lyric = new de.hamid.lumatv.stage.LyricView(this, music, mincho);
         lyric.setVisibility(View.GONE);
         LinearLayout.LayoutParams lyricLp = wrap();
         lyricLp.topMargin = dp(6);
@@ -410,7 +411,7 @@ public final class DashboardActivity extends Activity {
         @Override public void run() {
             if (!resumed) return;
             music.poll();
-            main.postDelayed(this, 1000);
+            main.postDelayed(this, music.busy() ? 700 : 1500);
         }
     };
 
@@ -418,7 +419,7 @@ public final class DashboardActivity extends Activity {
         if (lyric == null) return;
         String head = music.headline();
         lyric.setVisibility(head == null ? View.GONE : View.VISIBLE);
-        if (head != null) lyric.setText(head + "\n" + music.line());
+        lyric.invalidate();
     }
 
     private int ink(int fallback) { return accent != 0 ? accent : fallback; }

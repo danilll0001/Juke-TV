@@ -88,8 +88,21 @@ public final class DeviceWatch {
         if (front != null) front.logChanged();
     }
 
+    /** Everything the TV reports right now, so a photo of this page shows what it can see. */
     public List<String> lines() {
         List<String> lines = new ArrayList<>();
+        try {
+            StorageManager manager = (StorageManager) app.getSystemService(Context.STORAGE_SERVICE);
+            if (manager != null) {
+                for (StorageVolume v : manager.getStorageVolumes()) {
+                    lines.add("Storage: " + v.getDescription(app) + " · " + v.getState() + (v.isRemovable() ? " · removable" : ""));
+                }
+            }
+            UsbManager usb = (UsbManager) app.getSystemService(Context.USB_SERVICE);
+            lines.add("USB: " + (usb == null ? "–" : String.valueOf(usb.getDeviceList().size())));
+        } catch (RuntimeException unavailable) {
+            lines.add(String.valueOf(unavailable.getMessage()));
+        }
         for (String name : known.values()) lines.add(local().getString(R.string.st_diag_now, name));
         lines.addAll(log);
         return lines;
@@ -116,7 +129,11 @@ public final class DeviceWatch {
         pendingTitle = title;
         pendingBluetooth = bluetooth;
         Context c = local();
-        Overlay.show(c, title, c.getString(R.string.st_overlay_hint));
+        Overlay.show(c, title, c.getString(R.string.st_overlay_hint), () -> {
+            pendingTitle = null;
+            app.startActivity(new Intent(app, StageActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(bluetooth ? "juke_bluetooth" : "juke_media", true));
+        });
     }
 
     private void start() {
@@ -178,6 +195,22 @@ public final class DeviceWatch {
         });
     }
 
+    /** Sticks mounted by the system, read from the mount table (works where the storage list stays silent). */
+    private static List<String> mounted() {
+        List<String> points = new ArrayList<>();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader("/proc/mounts"))) {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                String[] parts = line.split(" ");
+                if (parts.length < 2) continue;
+                String at = parts[1];
+                if (at.startsWith("/mnt/media_rw/") || at.matches("/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}")) points.add(at);
+            }
+        } catch (java.io.IOException | RuntimeException hidden) {
+            // Not readable on this TV.
+        }
+        return points;
+    }
+
     /** Compares storage, USB devices and controllers with the last look: some TVs send no broadcasts. */
     private void poll() {
         Map<String, String> now = new LinkedHashMap<>();
@@ -198,6 +231,7 @@ public final class DeviceWatch {
                 int cut = path.indexOf("/Android/");
                 now.put("dir:" + (cut > 0 ? path.substring(0, cut) : path), cut > 0 ? path.substring(0, cut) : path);
             }
+            for (String point : mounted()) now.put("mnt:" + point, point.substring(point.lastIndexOf('/') + 1));
             UsbManager usb = (UsbManager) app.getSystemService(Context.USB_SERVICE);
             if (usb != null) {
                 for (UsbDevice device : usb.getDeviceList().values()) {
@@ -224,7 +258,7 @@ public final class DeviceWatch {
                 if (known.containsKey(e.getKey())) continue;
                 log(local().getString(R.string.st_diag_new, e.getValue()));
                 String key = e.getKey();
-                if (key.startsWith("usb:")) notice("usb", local().getString(R.string.st_pop_usb), false);
+                if (key.startsWith("usb:") || key.startsWith("mnt:")) notice("usb", local().getString(R.string.st_pop_usb), false);
                 else notice(key.startsWith("pad:") ? "gamepad" : "usb", local().getString(R.string.st_pop_input, e.getValue()), false);
             }
             for (Map.Entry<String, String> e : known.entrySet()) {

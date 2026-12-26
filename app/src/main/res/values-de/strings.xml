@@ -387,7 +387,7 @@
     <string name="tour_finish">Los geht\'s</string>
     <string name="tour_color">Farbig</string>
     <string name="tour_theme">Klang: %1$s ›</string>
-    <string name="tour_new_view">Neue Ansicht</string>
+    <string name="tour_new_view">Juke-Ansicht</string>
     <string name="st_tour_again">Einführung wiederholen</string>
     <string name="st_snd_kalimba">Kalimba</string>
     <string name="st_snd_musicbox">Spieluhr</string>
@@ -515,9 +515,23 @@
     <string name="st_backup_title">Sicherung</string>
     <string name="st_classic_photo">Foto wie in der neuen Ansicht</string>
     <!-- Update 14 -->
-    <string name="st_classic_options">Klassische Ansicht anpassen</string>
+    <string name="st_classic_options">Reihen und Apps (klassisch)</string>
     <string name="st_overlay">Über anderen Apps anzeigen</string>
     <string name="st_overlay_dialog">Damit Geräte-Hinweise auch über anderen Apps erscheinen, braucht Juke TV diese Erlaubnis. Fehlt die Seite, geht es am Computer mit:\n%1$s</string>
-    <string name="st_overlay_hint">Home drücken, um Juke TV zu öffnen</string>
+    <string name="st_overlay_hint">OK: öffnen · Zurück: schließen</string>
     <string name="st_test_later">Jetzt ein Hinweis, in 10 Sekunden noch einer: Wechsle zu einer anderen App.</string>
+    <!-- Update 15 -->
+    <string name="st_lyr_shift">Text-Versatz</string>
+    <string name="st_lyr_shift_title">Text-Versatz (+ = später)</string>
+    <string name="st_lyr_shift_now">Songtext %1$s (P+ früher, P− später)</string>
+    <string name="st_juke_view">Juke-Ansicht</string>
+    <string name="st_settings_classic">Einstellungen · Klassische Ansicht</string>
+    <string name="tour_t15">Bedienung</string>
+    <string name="tour_b15">Oben rechts sitzt das Zahnrad für die Einstellungen. Drückst du die Menü-Taste auf einer App, öffnen sich ihre Optionen.</string>
+    <string name="tour_ct0">Die klassische Ansicht</string>
+    <string name="tour_cb0">Hallo! Ich zeige dir kurz die klassische Ansicht: deine Apps in Reihen, die große Uhr und dein Foto dahinter.</string>
+    <string name="tour_cb6">Die klassische Ansicht nutzt dasselbe Foto wie Juke. Wähle das nächste Bild oder eigene Fotos.</string>
+    <string name="tour_cb11">Wenn du einen USB-Stick oder ein Gerät anschließt, erscheint oben rechts ein Hinweis.</string>
+    <string name="tour_cb14">Fertig! Alle Einstellungen findest du jederzeit hinter dem Zahnrad.</string>
+    <string name="st_service_title">Juke TV: Geräte-Hinweise aktiv</string>
 </resources>

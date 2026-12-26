@@ -388,7 +388,7 @@
     <string name="tour_finish">Let\'s go</string>
     <string name="tour_color">Colour</string>
     <string name="tour_theme">Sound: %1$s ›</string>
-    <string name="tour_new_view">New view</string>
+    <string name="tour_new_view">Juke view</string>
     <string name="st_tour_again">Replay the tour</string>
     <string name="st_snd_kalimba">Kalimba</string>
     <string name="st_snd_musicbox">Music box</string>
@@ -516,9 +516,23 @@
     <string name="st_backup_title">Backup</string>
     <string name="st_classic_photo">Photo as in the new view</string>
     <!-- Update 14 -->
-    <string name="st_classic_options">Customize classic view</string>
+    <string name="st_classic_options">Rows and apps (classic)</string>
     <string name="st_overlay">Show over other apps</string>
     <string name="st_overlay_dialog">To show device notices over other apps, Juke TV needs this permission. If the page is missing, use this on a computer:\n%1$s</string>
-    <string name="st_overlay_hint">Press Home to open Juke TV</string>
+    <string name="st_overlay_hint">OK: open · Back: close</string>
     <string name="st_test_later">One now, another in 10 seconds: switch to another app.</string>
+    <!-- Update 15 -->
+    <string name="st_lyr_shift">Lyrics offset</string>
+    <string name="st_lyr_shift_title">Lyrics offset (+ = later)</string>
+    <string name="st_lyr_shift_now">Lyrics %1$s (P+ earlier, P− later)</string>
+    <string name="st_juke_view">Juke view</string>
+    <string name="st_settings_classic">Settings · classic view</string>
+    <string name="tour_t15">Controls</string>
+    <string name="tour_b15">The gear for the settings sits at the top right. Press the Menu key on an app to open its options.</string>
+    <string name="tour_ct0">The classic view</string>
+    <string name="tour_cb0">Hello! A quick look at the classic view: your apps in rows, the big clock and your photo behind them.</string>
+    <string name="tour_cb6">The classic view uses the same photo as Juke. Pick the next picture or your own photos.</string>
+    <string name="tour_cb11">When you plug in a USB stick or a device, a notice appears at the top right.</string>
+    <string name="tour_cb14">Done! All settings are always behind the gear.</string>
+    <string name="st_service_title">Juke TV: device notices on</string>
 </resources>

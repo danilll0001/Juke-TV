@@ -377,7 +377,7 @@
     <string name="tour_finish">Поехали</string>
     <string name="tour_color">Цветной</string>
     <string name="tour_theme">Звук: %1$s ›</string>
-    <string name="tour_new_view">Новый вид</string>
+    <string name="tour_new_view">Вид Juke</string>
     <string name="st_tour_again">Повторить знакомство</string>
     <string name="st_snd_kalimba">Калимба</string>
     <string name="st_snd_musicbox">Музыкальная шкатулка</string>
@@ -507,9 +507,23 @@
     <string name="st_backup_title">Резервная копия</string>
     <string name="st_classic_photo">Фото как в новом виде</string>
     <!-- Update 14 -->
-    <string name="st_classic_options">Настроить классический вид</string>
+    <string name="st_classic_options">Ряды и приложения (классический)</string>
     <string name="st_overlay">Показывать поверх других приложений</string>
     <string name="st_overlay_dialog">Чтобы уведомления об устройствах появлялись поверх других приложений, нужно это разрешение. Если страницы нет, выполните на компьютере:\n%1$s</string>
-    <string name="st_overlay_hint">Нажмите Home, чтобы открыть Juke TV</string>
+    <string name="st_overlay_hint">OK — открыть · «Назад» — закрыть</string>
     <string name="st_test_later">Одно сейчас, ещё одно через 10 секунд: переключитесь в другое приложение.</string>
+    <!-- Update 15 -->
+    <string name="st_lyr_shift">Сдвиг текста</string>
+    <string name="st_lyr_shift_title">Сдвиг текста (+ = позже)</string>
+    <string name="st_lyr_shift_now">Текст %1$s (P+ раньше, P− позже)</string>
+    <string name="st_juke_view">Вид Juke</string>
+    <string name="st_settings_classic">Настройки · классический вид</string>
+    <string name="tour_t15">Управление</string>
+    <string name="tour_b15">Шестерёнка настроек находится вверху справа. Кнопка «Меню» на приложении открывает его параметры.</string>
+    <string name="tour_ct0">Классический вид</string>
+    <string name="tour_cb0">Привет! Коротко покажу классический вид: приложения рядами, большие часы и ваше фото на фоне.</string>
+    <string name="tour_cb6">Классический вид использует то же фото, что и Juke. Выберите следующую картинку или свои фото.</string>
+    <string name="tour_cb11">Когда вы подключаете флешку или устройство, вверху справа появляется уведомление.</string>
+    <string name="tour_cb14">Готово! Все настройки всегда доступны через шестерёнку.</string>
+    <string name="st_service_title">Juke TV: уведомления об устройствах включены</string>
 </resources>

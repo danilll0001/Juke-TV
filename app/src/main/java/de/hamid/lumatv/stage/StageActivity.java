@@ -229,6 +229,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         stage.requestFocus();
         startPolling();
         watch.flush();
+        DeviceService.update(this);
         if (!fromClassic && "classic".equals(getSharedPreferences("luma_home", MODE_PRIVATE).getString("stage_look_ui_mode", "new"))) {
             startActivity(new Intent(this, DashboardActivity.class));
             overridePendingTransition(0, 0);
@@ -974,7 +975,8 @@ public final class StageActivity extends Activity implements StageView.Host {
         if (last != null && now - last < 8000) return;
         lastInputNotice.put(title, now);
         if (!resumed) {
-            Overlay.show(getApplicationContext(), title, getString(R.string.st_overlay_hint));
+            Overlay.show(getApplicationContext(), title, getString(R.string.st_overlay_hint),
+                    () -> startActivity(new Intent(this, StageActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             return;
         }
         stage.showPopup(glyph, title, look.popupKey == 0 ? getString(R.string.st_pop_hint_ok)
@@ -1020,6 +1022,20 @@ public final class StageActivity extends Activity implements StageView.Host {
     @Override public boolean fromClassic() { return fromClassic; }
 
     private void handleSettingsRequest(Intent intent) {
+        if (intent != null && stage != null && intent.getBooleanExtra("juke_bluetooth", false)) {
+            intent.removeExtra("juke_bluetooth");
+            stage.post(this::openBluetoothSettings);
+        }
+        if (intent != null && stage != null && intent.getBooleanExtra("juke_media", false)) {
+            intent.removeExtra("juke_media");
+            stage.post(stage::openMedia);
+        }
+        if (intent != null && stage != null && intent.getBooleanExtra("juke_tour", false)) {
+            intent.removeExtra("juke_tour");
+            fromClassic = true;
+            stage.post(stage::startClassicTour);
+            return;
+        }
         if (intent == null || stage == null || !intent.getBooleanExtra("juke_settings", false)) return;
         intent.removeExtra("juke_settings");
         fromClassic = true;
@@ -1027,6 +1043,12 @@ public final class StageActivity extends Activity implements StageView.Host {
             stage.goHome();
             stage.openSettings();
         });
+    }
+
+    @Override public void openNewView() {
+        fromClassic = false;
+        getSharedPreferences("luma_home", MODE_PRIVATE).edit().putString("stage_look_ui_mode", "new").commit();
+        stage.goHome();
     }
 
     @Override public void openClassicOptions() {
@@ -1039,7 +1061,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         @Override public void run() {
             if (!polling) return;
             music.poll();
-            main.postDelayed(this, 2000);
+            main.postDelayed(this, music.busy() ? 700 : 2000);
         }
     };
 
@@ -1073,6 +1095,8 @@ public final class StageActivity extends Activity implements StageView.Host {
     @Override public String songInfo() { return music.info(); }
 
     @Override public void musicChanged() { music.reset(); }
+
+    @Override public void shiftLyrics(int ms) { music.shift(ms); }
 
     @Override public void openNotificationAccess() {
         final String command = "adb shell cmd notification allow_listener " + music.watcher().flattenToString();
@@ -1166,7 +1190,9 @@ public final class StageActivity extends Activity implements StageView.Host {
         c.setReadTimeout(timeout);
         c.setRequestProperty("User-Agent", agent == null ? "JukeTV" : agent);
         try {
-            return c.getResponseCode() == 200 ? readAll(c.getInputStream()) : null;
+            int code = c.getResponseCode();
+            if (code == 429 || code == 503) throw new java.io.IOException("server busy: " + code);
+            return code == 200 ? readAll(c.getInputStream()) : null;
         } finally {
             c.disconnect();
         }

@@ -430,6 +430,11 @@ final class Look {
         return lightBackground ? ACCENT_DEEP[i] : ACCENT_BRIGHT[i];
     }
 
+    /** The classic view has its own short introduction, shown once. */
+    boolean classicTourDone() { return prefs.getInt("stage_classic_tour", 0) >= 1; }
+
+    void setClassicTourDone() { prefs.edit().putInt("stage_classic_tour", 1).commit(); }
+
     /** Whether the introduction was left with "classic view" chosen. */
     boolean tourClassic() { return prefs.getBoolean("stage_tour_classic_v1", false); }
 

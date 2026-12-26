@@ -47,12 +47,18 @@ public final class Music {
         return "\u266a " + current.title + (current.artist.isEmpty() ? "" : " \u2013 " + current.artist);
     }
 
-    /** The line being sung, or the reason there is none. */
-    public String line() {
-        if (current == null) return "";
-        if (current.hasLines()) return current.line(current.index());
-        return info();
+    /** A song is shown: look more often, so pausing hides it at once. */
+    public boolean busy() { return current != null; }
+
+    /** Shifts the words of the current song; kept for this song. */
+    void shift(long delta) {
+        if (current == null) return;
+        current.userShift = Math.max(-15_000, Math.min(15_000, current.userShift + delta));
+        prefs().edit().putInt("stage_sync_" + current.key().hashCode(), (int) current.userShift).apply();
+        changed.run();
     }
+
+    private Lyrics cached;
 
     private static final String[] MUSIC_APPS = {"spotify", "deezer", "youtube.music", "youtubemusic", "tvmusic", "tidal",
             "amazon.mp3", "amazon.music", "amazonmusic", "apple.android.music", "soundcloud", "qobuz", "napster", "rhapsody"};
@@ -85,11 +91,9 @@ public final class Music {
                 android.media.session.MediaSessionManager manager =
                         (android.media.session.MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
                 List<android.media.session.MediaController> sessions = manager == null ? null : manager.getActiveSessions(watcher());
-                // A playing song wins; otherwise the song already shown stays while it is paused.
-                for (int pass = 0; pass < 2 && found == null; pass++) {
-                    for (int i = 0; sessions != null && i < sessions.size() && found == null; i++) {
-                        found = songFrom(sessions.get(i), pass == 0);
-                    }
+                // Only a playing song: while paused the words go away.
+                for (int i = 0; sessions != null && i < sessions.size() && found == null; i++) {
+                    found = songFrom(sessions.get(i));
                 }
             } catch (RuntimeException noAccess) {
                 found = null;
@@ -104,13 +108,13 @@ public final class Music {
         changed.run();
     }
 
-    private Lyrics songFrom(android.media.session.MediaController controller, boolean playingOnly) {
+    private Lyrics songFrom(android.media.session.MediaController controller) {
         android.media.session.PlaybackState state = controller.getPlaybackState();
         android.media.MediaMetadata meta = controller.getMetadata();
         if (state == null || meta == null) return null;
         boolean playing = state.getState() == android.media.session.PlaybackState.STATE_PLAYING
                 || state.getState() == android.media.session.PlaybackState.STATE_BUFFERING;
-        if (!playing && (playingOnly || state.getState() != android.media.session.PlaybackState.STATE_PAUSED || current == null)) return null;
+        if (!playing) return null;
         String title = meta.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
         if (title == null) title = meta.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
         String artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
@@ -122,18 +126,23 @@ public final class Music {
         artist = artist == null ? "" : artist.replaceAll("(?i)\\s*-\\s*topic$", "").trim();
         if (!isSong(controller.getPackageName(), artist, duration)) return null;
         Lyrics song;
-        if (current != null && current.key().equals(Lyrics.key(title.trim(), artist, duration))) {
+        String key = Lyrics.key(title.trim(), artist, duration);
+        if (current != null && current.key().equals(key)) {
             song = current;
-        } else if (playing) {
+        } else if (cached != null && cached.key().equals(key)) {
+            song = cached;
+        } else {
             song = new Lyrics(title.trim(), artist, album == null ? "" : album.trim(), duration);
+            String pkg = controller.getPackageName().toLowerCase(Locale.ROOT);
+            song.video = (pkg.contains("youtube") && !pkg.contains("music")) || pkg.contains("tizentube") || pkg.contains("cobalt");
+            song.userShift = prefs().getInt("stage_sync_" + key.hashCode(), 0);
             song.state = fromNet() ? Lyrics.SEARCHING : Lyrics.NO_INTERNET;
             current = song;
             if (fromNet()) fetchLyrics(song);
-        } else {
-            return null;
         }
+        cached = song;
         if (state.getPosition() >= 0) {
-            song.sync(state.getPosition(), state.getLastPositionUpdateTime(), playing ? state.getPlaybackSpeed() : 0f);
+            song.sync(state.getPosition(), state.getLastPositionUpdateTime(), state.getPlaybackSpeed());
         }
         return song;
     }
@@ -197,10 +206,10 @@ public final class Music {
      * How well a found entry fits, lower is better; -1 when it is another song. The title has to match
      * exactly (after removing extras), and the artist too unless the length matches to two seconds.
      */
-    private static double score(org.json.JSONObject hit, List<String[]> pairs, long seconds) {
+    private static double score(org.json.JSONObject hit, List<String[]> pairs, long seconds, boolean video) {
         double length = hit.optDouble("duration", 0);
         double off = seconds > 0 && length > 0 ? Math.abs(length - seconds) : -1;
-        if (off > 12) return -1;
+        if (off > (video ? 90 : 12)) return -1;
         String name = hit.optString("trackName", hit.optString("name", "")), by = hit.optString("artistName", "");
         if (name.isEmpty()) return -1;
         String title = norm(name).replace(" ", "");
@@ -238,25 +247,35 @@ public final class Music {
                 urls.add("https://clashgram.org/api/get?track_name=" + encode(pair[0]) + "&artist_name=" + encode(pair[1])
                         + (seconds > 0 ? "&duration=" + seconds : ""));
             }
-            String synced = null, plain = null;
-            double best = Double.MAX_VALUE;
+            String synced = null, plain = null, wordFile = null;
+            double best = Double.MAX_VALUE, syncedLength = 0;
+            boolean latinSong = Lyrics.nativeShare(wanted.title + wanted.artist) < .3f;
             boolean offline = false;
             for (String url : urls) {
                 try {
+                    Thread.sleep(250); // be gentle with the free servers
                     String body = StageActivity.httpGet(url, AGENT, 12000);
                     if (body == null) continue;
                     org.json.JSONArray hits = body.trim().startsWith("[") ? new org.json.JSONArray(body)
                             : new org.json.JSONArray().put(new org.json.JSONObject(body));
                     for (int i = 0; i < hits.length(); i++) {
                         org.json.JSONObject hit = hits.getJSONObject(i);
-                        double fit = score(hit, pairs, seconds);
+                        double fit = score(hit, pairs, seconds, wanted.video);
                         if (fit < 0) continue;
                         double length = hit.optDouble("duration", 0);
-                        boolean sameCut = seconds <= 0 || length <= 0 || Math.abs(length - seconds) <= 4;
+                        boolean sameCut = wanted.video || seconds <= 0 || length <= 0 || Math.abs(length - seconds) <= 4;
                         String timed = text(hit, "syncedLyrics");
+                        String file = hit.optBoolean("hasWordSync") ? text(hit, "lyricsfile") : "";
+                        // The song's own script beats a romanised copy; word timing beats line timing.
+                        float share = Lyrics.nativeShare(timed.isEmpty() ? text(hit, "plainLyrics") : timed);
+                        if (!latinSong && share < .3f) fit += 50;
+                        if (latinSong && share >= .55f) fit -= 4;
+                        if (!file.isEmpty()) fit -= 1;
                         if (!timed.isEmpty() && sameCut && fit < best) {
                             synced = timed;
+                            wordFile = file;
                             best = fit;
+                            syncedLength = length;
                         }
                         if (plain == null) {
                             String words = text(hit, "plainLyrics");
@@ -267,6 +286,8 @@ public final class Music {
                     }
                 } catch (java.io.IOException unreachable) {
                     offline = true;
+                } catch (InterruptedException stopped) {
+                    return;
                 } catch (org.json.JSONException | RuntimeException broken) {
                     // Try the next way of asking.
                 }
@@ -289,11 +310,14 @@ public final class Music {
                     }
                 }
             }
-            final String timed = synced, untimed = plain;
+            final String timed = synced, untimed = plain, words = wordFile;
+            final long extra = wanted.video && syncedLength > 0 ? wanted.durationMs - Math.round(syncedLength * 1000) : 0;
             final boolean failed = offline;
             main.post(() -> {
                 if (closed || wanted != current) return;
-                if (timed != null && wanted.parse(timed)) {
+                // A video with a longer intro: start the words that much later.
+                wanted.videoShift = extra > 4000 && extra < 60_000 ? extra - 3000 : 0;
+                if (timed != null && (wanted.parseFile(words) || wanted.parse(timed))) {
                     wanted.state = Lyrics.FOUND;
                 } else if (untimed != null && wanted.spread(untimed)) {
                     wanted.state = Lyrics.UNTIMED;
@@ -326,6 +350,7 @@ public final class Music {
 
     public void reset() {
         current = null;
+        cached = null;
         poll();
     }
 }

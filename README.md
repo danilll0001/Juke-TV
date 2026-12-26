@@ -159,3 +159,9 @@ Juke TV sendet nur dann Daten ins Internet, wenn die jeweilige Funktion benutzt 
 - Geräte-Hinweise auch über anderen Apps (Erlaubnis „Über anderen Apps anzeigen“).
 - Klassische Ansicht öffnet die Einstellungen im Vollbild und folgt mehr Einstellungen.
 - Behoben: Die App unten blieb markiert, wenn man oben in der Leiste war.
+
+## Update 15 (0.17.0-juke)
+
+- Songtexte: Wörter leuchten, wenn sie gesungen werden (LRCLIB-Lyricsfile mit Wort-Zeiten, sonst geschätzt), Originalschrift statt Umschrift, weg bei Pause, Versatz für Videos und per Programm-Tasten.
+- Klassische Ansicht: gleiche Karaoke-Anzeige, eigene Einstellungen und eigene Einführung; die neue Ansicht heißt „Juke-Ansicht“.
+- Geräte-Hinweise auch bei anderen Apps (Vordergrunddienst), dort mit OK zu öffnen.

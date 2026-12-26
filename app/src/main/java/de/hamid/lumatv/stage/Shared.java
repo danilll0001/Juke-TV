@@ -30,6 +30,8 @@ public final class Shared {
         return look(c).night && Sun.isNight(System.currentTimeMillis(), 48.49, 9.21);
     }
 
+    public static boolean classicTourDone(Context c) { return look(c).classicTourDone(); }
+
     /** Everything that needs the classic screen rebuilt when it changes. */
     public static String style(Context c) {
         Look look = look(c);

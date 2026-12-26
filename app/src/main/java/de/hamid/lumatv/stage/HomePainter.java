@@ -59,8 +59,8 @@ final class HomePainter {
         String emptyText;
         /** The song that is playing; null or empty hides that line. */
         String lyricTitle, lyricPrev, lyricCur, lyricNext;
-        /** 0..1 of the current line already sung (1 also for untimed words). */
-        float lyricProgress = 1f;
+        /** Characters of the current line already sung (everything for untimed words). */
+        float lyricSung = 100000;
         /** Milliseconds since the current line began, for the glide between lines. */
         long lyricAge = 100000, lyricNow;
         /** An instrumental part: dancing notes instead of words. */
@@ -727,9 +727,7 @@ final class HomePainter {
             if (f.lyricNotes) {
                 notes(c, dock, big, f.lyricNow, top, lineH, ink);
             } else {
-                int total = 0;
-                for (String line : current) total += line.length() + 1;
-                float sung = f.lyricProgress * total, used = 0;
+                float sung = f.lyricSung, used = 0;
                 float ly = top;
                 for (String line : current) {
                     karaoke(c, dock, big, line, ly, lineH, width, Math.max(0, sung - used), grey, ink);
