@@ -24,7 +24,10 @@ public final class LyricView extends View {
 
     /** Reads size, colour and line count again. */
     public void refresh() {
-        look = new Look(getContext().getSharedPreferences("luma_home", Context.MODE_PRIVATE));
+        look = new Look(new ViewPrefs(getContext().getSharedPreferences("luma_home", Context.MODE_PRIVATE), true));
+        float unit = getResources().getDisplayMetrics().widthPixels / 1920f;
+        setTranslationX(look.lyricsX * unit);
+        setTranslationY(look.lyricsY * unit);
         requestLayout();
         invalidate();
     }

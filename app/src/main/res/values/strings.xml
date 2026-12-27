@@ -535,4 +535,16 @@
     <string name="tour_cb11">When you plug in a USB stick or a device, a notice appears at the top right.</string>
     <string name="tour_cb14">Done! All settings are always behind the gear.</string>
     <string name="st_service_title">Juke TV: device notices on</string>
+    <!-- Update 16 -->
+    <string name="st_lyr_untimed_short">no timing</string>
+    <string name="st_time_adjust">Adjust timing</string>
+    <string name="st_place_adjust">Move position</string>
+    <string name="st_place_keys">Arrows: move (hold = faster) · OK: save · Back: cancel</string>
+    <string name="st_place_saved">Position saved</string>
+    <string name="st_time_pick">Pick a line with ↑↓ and press OK exactly when it is sung:</string>
+    <string name="st_time_keys">←→: 0.1 s earlier/later · Back: done · offset %1$s</string>
+    <string name="st_time_saved">Timing saved (%1$s)</string>
+    <string name="st_storage_access">Detect USB storage</string>
+    <string name="st_storage_dialog">Some TVs only show USB sticks to apps with access to all files. Juke TV uses it only to notice sticks. If the page is missing, use this on a computer:\n%1$s</string>
+    <string name="st_mit">Licence text (MIT)</string>
 </resources>

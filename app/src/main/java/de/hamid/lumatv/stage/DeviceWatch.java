@@ -99,7 +99,10 @@ public final class DeviceWatch {
                 }
             }
             UsbManager usb = (UsbManager) app.getSystemService(Context.USB_SERVICE);
-            lines.add("USB: " + (usb == null ? "–" : String.valueOf(usb.getDeviceList().size())));
+            lines.add("USB: " + (usb == null ? "–" : String.valueOf(usb.getDeviceList().size())) + " · USB-Host: "
+                    + app.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST));
+            lines.add("All files: " + (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager())
+                    + " · /storage: " + storageFolder() + " · mounts: " + mounted());
         } catch (RuntimeException unavailable) {
             lines.add(String.valueOf(unavailable.getMessage()));
         }
@@ -195,6 +198,17 @@ public final class DeviceWatch {
         });
     }
 
+    /** Stick folders under /storage; only readable with access to all files. */
+    private static List<String> storageFolder() {
+        List<String> names = new ArrayList<>();
+        java.io.File[] roots = new java.io.File("/storage").listFiles();
+        for (int i = 0; roots != null && i < roots.length; i++) {
+            String name = roots[i].getName();
+            if (!"emulated".equals(name) && !"self".equals(name)) names.add(name);
+        }
+        return names;
+    }
+
     /** Sticks mounted by the system, read from the mount table (works where the storage list stays silent). */
     private static List<String> mounted() {
         List<String> points = new ArrayList<>();
@@ -232,6 +246,7 @@ public final class DeviceWatch {
                 now.put("dir:" + (cut > 0 ? path.substring(0, cut) : path), cut > 0 ? path.substring(0, cut) : path);
             }
             for (String point : mounted()) now.put("mnt:" + point, point.substring(point.lastIndexOf('/') + 1));
+            for (String name : storageFolder()) now.put("dir:/storage/" + name, name);
             UsbManager usb = (UsbManager) app.getSystemService(Context.USB_SERVICE);
             if (usb != null) {
                 for (UsbDevice device : usb.getDeviceList().values()) {

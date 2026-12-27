@@ -86,6 +86,8 @@ public final class StageView extends View {
         void openOverlayAccess();
         /** Shows the words of the current song earlier (negative) or later. */
         void shiftLyrics(int ms);
+        boolean storageAccess();
+        void openStorageAccess();
         /** Leaves the classic view for the Juke view. */
         void openNewView();
         /** Settings were opened from the classic view and lead back there. */
@@ -113,7 +115,7 @@ public final class StageView extends View {
             S_ROTATION = 5, S_LAYOUT = 6, S_TYPE = 7, S_FOCUS = 8, S_EDITOR = 9,
             S_INPUTS = 11, S_CLOCK = 13, S_GREETING = 14, S_CONNECTED = 15, S_SLIDESHOW = 16, S_APPS = 17, S_APPEDIT = 18, S_SEARCH = 19, S_LANG = 20, S_STYLE = 21, S_UPDATE = 25,
             S_PANEL = 26, S_GENERAL = 27, S_FX = 28, S_NET = 29, S_ABOUT = 30, S_DISPLAY = 31, S_SOUNDS = 32, S_TOUR = 33,
-            S_HOMEHUB = 34, S_LYRICS = 35, S_LICENSES = 36, S_DIAG = 37, S_LYRLOOK = 38;
+            S_HOMEHUB = 34, S_LYRICS = 35, S_LICENSES = 36, S_DIAG = 37, S_LYRLOOK = 38, S_MIT = 39;
     static final int ED_HEAD = 0, ED_LEFT = 1, ED_REMOVE = 2, ED_RIGHT = 3;
     private static final int CAP_NONE = 0, CAP_POPUP = 1, CAP_PANEL = 2;
     private static final long WALL_DELAY = 200;
@@ -449,7 +451,7 @@ public final class StageView extends View {
                 || screen == S_SLIDESHOW || screen == S_APPS || screen == S_APPEDIT || screen == S_SEARCH || screen == S_LANG || screen == S_STYLE
                 || screen == S_UPDATE || screen == S_SETTINGS || screen == S_GENERAL || screen == S_FX || screen == S_NET
                 || screen == S_ABOUT || screen == S_DISPLAY || screen == S_SOUNDS || screen == S_HOMEHUB || screen == S_LYRICS
-                || screen == S_LICENSES || screen == S_DIAG || screen == S_LYRLOOK;
+                || screen == S_LICENSES || screen == S_DIAG || screen == S_LYRLOOK || screen == S_MIT;
     }
 
     private long dur(long ms) { return look.motion ? Math.round(ms * (look.animLevel == 0 ? .6 : look.animLevel == 2 ? 1.35 : 1.0)) : 0; }
@@ -860,41 +862,66 @@ public final class StageView extends View {
 
     /** A rough sketch of the classic view, so the choice is not made blind. */
     private void drawClassicSketch(Canvas c) {
-        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
         c.drawColor(0xFF15120F);
         if (scene != null && scene.picture != null) {
-            paint.setFilterBitmap(true);
             c.drawBitmap(scene.picture, null, new android.graphics.RectF(0, 0, 1920, 1080), paint);
             c.drawColor(0x73000000);
         }
         int accent = look.accentOn() ? look.accentColor(false) : 0xFFF1E7D3;
         boolean glass = look.iconGlass;
+        int step = tourStep >= 0 ? stepId() : -1;
         android.text.TextPaint title = gfx.font(type.home(look.font, Type.CLOCK), 76, 0f, accent);
         c.drawText(clock, 120, gfx.baseline(title, 70, 92), title);
-        android.text.TextPaint small = gfx.font(type.home(look.font, Type.PRIMARY), 30, 0f, accent);
-        c.drawText(date, 120, gfx.baseline(small, 166, 40), small);
-        if (stepId() == T_LYRICS && look.lyricsOn) {
+        if (look.dateOn) {
+            android.text.TextPaint small = gfx.font(type.home(look.font, Type.PRIMARY), 30, 0f, accent);
+            c.drawText(date, 120, gfx.baseline(small, 166, 40), small);
+        }
+        if (step == T_LYRICS && look.lyricsOn) {
             android.text.TextPaint words = gfx.font(type.home(look.font, Type.PRIMARY), 38, 0f, look.lyricsInk(false));
             c.drawText(s(R.string.tour_sample_cur), 560, gfx.baseline(words, 110, 48), words);
         }
-        int icons = 1 + (Look.IN_NEVER.equals(look.inputsMode) ? 0 : 1) + (look.netIcon ? 1 : 0);
-        for (int i = 0; i < icons; i++) {
-            paint.setColor(i == icons - 1 && stepId() == T_KEYS ? accent : 0x40F1E7D3);
-            c.drawCircle(1800 - i * 96, 116, 34, paint);
+        // The buttons at the top right, the one being explained on the accent colour.
+        List<String> buttons = new ArrayList<>();
+        buttons.add("settings");
+        if (look.netIcon) buttons.add("wifi");
+        if (!Look.IN_NEVER.equals(look.inputsMode)) buttons.add("inputs");
+        for (int i = 0; i < buttons.size(); i++) {
+            String glyph = buttons.get(i);
+            float cx = 1780 - i * 110, cy = 116;
+            boolean marked = step == T_KEYS && glyph.equals("settings") || step == T_INPUTS && glyph.equals("inputs")
+                    || step == T_NET && glyph.equals("wifi");
+            paint.setColor(marked ? accent : 0x40000000);
+            c.drawCircle(cx, cy, 44, paint);
+            marks.glyph(c, glyph, cx - 28, cy - 28, 56, marked ? 0xFF15120F : accent);
+        }
+        List<HomeItem> apps = new ArrayList<>(homeItems);
+        for (HomeItem item : byKey.values()) {
+            if (apps.size() < 18 && !apps.contains(item) && !item.key.startsWith(Look.INPUT_PREFIX)) apps.add(item);
         }
         for (int row = 0; row < 3; row++) {
             float y = 280 + row * 262;
             paint.setColor(accent);
-            c.drawRoundRect(120, y, 360, y + 20, 10, 10, paint);
+            c.drawRoundRect(120, y, 360, y + 14, 7, 7, paint);
             for (int i = 0; i < 6; i++) {
+                int n = row * 6 + i;
+                if (n >= apps.size()) break;
+                HomeItem item = apps.get(n);
                 float x = 120 + i * 282;
-                boolean focus = row == 0 && i == 0;
-                if (focus) {
+                if (n == 0) {
                     paint.setColor(accent);
-                    c.drawRoundRect(x - 7, y + 43, x + 265, y + 213, 24, 24, paint);
+                    c.drawRoundRect(x - 7, y + 33, x + 265, y + 209, 24, 24, paint);
                 }
                 paint.setColor(glass ? 0x3DFFFFFF : 0xFF221E1A);
-                c.drawRoundRect(x, y + 50, x + 258, y + 206, 18, 18, paint);
+                c.drawRoundRect(x, y + 40, x + 258, y + 202, 18, 18, paint);
+                if (!glass && item.color != null) {
+                    c.drawBitmap(item.color, null, new android.graphics.RectF(x + 81, y + 53, x + 177, y + 149), paint);
+                } else {
+                    marks.item(c, item, x + 81, y + 53, 96, 96, 80, 0xFFF6F1E7, true,
+                            gfx.font(type.home(look.font, Type.PRIMARY), 36, 0f, 0xFFF6F1E7));
+                }
+                android.text.TextPaint name = gfx.font(type.home(look.font, Type.PRIMARY), 24, 0f, accent);
+                c.drawText(gfx.ellipsize(item.label == null ? "" : item.label, 232), x + 13, gfx.baseline(name, y + 158, 34), name);
             }
         }
     }
@@ -1143,6 +1170,130 @@ public final class StageView extends View {
             if (song != null) host.shiftLyrics(values[which] - (int) song.userShift);
             refreshPage();
         });
+    }
+
+    /** The notice the MIT licence asks to ship with copies of the software. */
+    private static final String[] MIT_TEXT = {
+            "Copyright (c) 2026 Hamid (Hamido212), Luma TV", "Copyright (c) 2026 Ansub Khan, TV Detox",
+            "Copyright (c) 2026 Nathan Clark, CleanFrame", "Custom Brand Icons, Copyright (c) 2026", "",
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated",
+            "documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation",
+            "the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and",
+            "to permit persons to whom the Software is furnished to do so, subject to the following conditions:", "",
+            "The above copyright notice and this permission notice shall be included in all copies or substantial portions",
+            "of the Software.", "",
+            "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT",
+            "LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT",
+            "SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION",
+            "OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER",
+            "DEALINGS IN THE SOFTWARE."};
+
+    // ------------------------------------------------------------------ moving and timing the lyrics
+
+    private static final int ADJ_NONE = 0, ADJ_PLACE = 1, ADJ_TIME = 2;
+    private int adjust, adjustOldX, adjustOldY, syncLine;
+    private boolean adjustOk;
+
+    private void startAdjust(int mode) {
+        adjust = mode;
+        adjustOk = false;
+        adjustOldX = look.lyricsX;
+        adjustOldY = look.lyricsY;
+        if (mode == ADJ_TIME && song != null && song.hasLines()) syncLine = song.nextIndex();
+        invalidate();
+    }
+
+    private void adjustKey(KeyEvent event) {
+        int code = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (down) {
+                if (adjust == ADJ_PLACE) look.setLyricsPosition(adjustOldX, adjustOldY);
+                adjust = ADJ_NONE;
+                swallowKey = code;
+                refreshPage();
+            }
+            invalidate();
+            return;
+        }
+        boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER;
+        if (ok && down) adjustOk = true;
+        boolean confirm = ok && !down && adjustOk;
+        if (adjust == ADJ_PLACE) {
+            if (confirm) {
+                adjust = ADJ_NONE;
+                host.toast(s(R.string.st_place_saved));
+            } else if (down) {
+                // Small steps; holding the key moves faster.
+                int step = event.getRepeatCount() > 6 ? 12 : 2;
+                int dx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -step : code == KeyEvent.KEYCODE_DPAD_RIGHT ? step : 0;
+                int dy = code == KeyEvent.KEYCODE_DPAD_UP ? -step : code == KeyEvent.KEYCODE_DPAD_DOWN ? step : 0;
+                if (dx != 0 || dy != 0) look.setLyricsPosition(look.lyricsX + dx, look.lyricsY + dy);
+            }
+        } else if (song != null && song.hasLines()) {
+            if (confirm) {
+                song.align(syncLine);
+                host.shiftLyrics(0);
+                adjust = ADJ_NONE;
+                host.toast(s(R.string.st_time_saved, shiftText((int) song.userShift)));
+            } else if (down) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT) host.shiftLyrics(-100);
+                else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) host.shiftLyrics(100);
+                else if (code == KeyEvent.KEYCODE_DPAD_UP) syncLine = Math.max(0, syncLine - 1);
+                else if (code == KeyEvent.KEYCODE_DPAD_DOWN) syncLine = Math.min(song.lineCount() - 1, syncLine + 1);
+            }
+        } else if (down) {
+            adjust = ADJ_NONE;
+        }
+        if (adjust == ADJ_NONE) refreshPage();
+        invalidate();
+    }
+
+    private void drawAdjust(Canvas c, long now) {
+        ensureBackdrop();
+        HomePainter.Frame f = homeFrame(HomePainter.Z_NONE, scene, backdrop, now);
+        if (f.lyricCur == null && !f.lyricNotes) {
+            f.lyricTitle = "\u266a " + s(R.string.tour_sample_title);
+            f.lyricPrev = s(R.string.tour_sample_prev);
+            f.lyricCur = s(R.string.tour_sample_cur);
+            f.lyricNext = s(R.string.tour_sample_next);
+            f.lyricSung = f.lyricCur.length() / 2f;
+        }
+        if (host.fromClassic()) {
+            drawClassicSketch(c);
+            float x = 120 + look.lyricsX, y = 236 + look.lyricsY;
+            android.text.TextPaint small = gfx.font(type.home(look.font, Type.PRIMARY), 30, 0f, Color2.fade(look.lyricsInk(false), .7f));
+            if (f.lyricPrev != null) c.drawText(f.lyricPrev, x, gfx.baseline(small, y, 44), small);
+            android.text.TextPaint big = gfx.font(type.home(look.font, Type.PRIMARY), 44, 0f, look.lyricsInk(false));
+            if (f.lyricCur != null) c.drawText(f.lyricCur, x, gfx.baseline(big, y + 44, 62), big);
+            small = gfx.font(type.home(look.font, Type.PRIMARY), 30, 0f, Color2.fade(look.lyricsInk(false), .6f));
+            if (f.lyricNext != null) c.drawText(f.lyricNext, x, gfx.baseline(small, y + 106, 44), small);
+        } else {
+            homePainter.draw(c, f);
+        }
+        float x = 360, w = 1200, y = adjust == ADJ_TIME ? 760 : 940, h = adjust == ADJ_TIME ? 280 : 100;
+        gfx.round(c, x, y, w, h, 34, 0xEE15171D);
+        android.text.TextPaint hint = gfx.font(type.home(look.font, Type.PRIMARY), 28, 0f, 0xCCF6F1E7);
+        if (adjust == ADJ_PLACE) {
+            c.drawText(gfx.ellipsize(s(R.string.st_place_keys), w - 80), x + 40, gfx.baseline(hint, y + 30, 40), hint);
+        } else if (song != null && song.hasLines()) {
+            c.drawText(gfx.ellipsize(s(R.string.st_time_pick), w - 80), x + 40, gfx.baseline(hint, y + 24, 40), hint);
+            android.text.TextPaint big = gfx.font(type.home(look.font, Type.PRIMARY), 48, 0f, look.accentOn() ? look.accentColor(false) : 0xFFFFFFFF);
+            String line = song.lineText(syncLine).isEmpty() ? "\u266a" : song.lineText(syncLine);
+            c.drawText(gfx.ellipsize(line, w - 80), x + 40, gfx.baseline(big, y + 80, 70), big);
+            android.text.TextPaint keys = gfx.font(type.home(look.font, Type.PRIMARY), 26, 0f, 0xA6F6F1E7);
+            c.drawText(gfx.ellipsize(s(R.string.st_time_keys, shiftText((int) song.userShift)), w - 80), x + 40,
+                    gfx.baseline(keys, y + 180, 36), keys);
+        }
+        postInvalidateDelayed(33);
+    }
+
+    /** Takes over the settings after switching between the views. */
+    void lookReloaded() {
+        updateNight();
+        rebuildHome();
+        loadScene(look.wallpaper, null);
+        invalidate();
     }
 
     private void chooseSaver() {
@@ -1481,6 +1632,7 @@ public final class StageView extends View {
             }
         }
         if (capture != CAP_NONE) drawCapture(canvas, now);
+        if (adjust != ADJ_NONE) drawAdjust(canvas, now);
         canvas.restoreToCount(save);
         drawPopup(canvas, now);
         // The line being sung changes with the music: redraw four times a second while it shows.
@@ -1542,6 +1694,7 @@ public final class StageView extends View {
                 f.lyricAge = m.age;
                 f.lyricNow = m.at;
                 f.lyricNotes = m.notes;
+                if (song.state == Lyrics.UNTIMED && f.lyricTitle != null) f.lyricTitle += " \u00b7 " + s(R.string.st_lyr_untimed_short);
             } else {
                 int why = song.state == Lyrics.NO_INTERNET ? R.string.st_lyr_h_nonet
                         : song.state == Lyrics.SEARCHING ? R.string.st_lyr_h_search
@@ -1997,6 +2150,9 @@ public final class StageView extends View {
                 link(sec, s(R.string.st_licenses), S_LICENSES);
                 link(sec, s(R.string.st_diag), S_DIAG);
                 sec.add(new Page.Opt(s(R.string.st_test_popup), host::testPopup));
+                Page.Opt usb = sec.add(new Page.Opt(s(R.string.st_storage_access), host::openStorageAccess));
+                usb.description = s(host.storageAccess() ? R.string.st_lyrics_access_on : R.string.st_lyrics_access_off);
+                link(sec, s(R.string.st_mit), S_MIT);
                 p.footnote = s(R.string.st_credits);
                 p.hint = s(R.string.st_hint_select);
                 break;
@@ -2009,6 +2165,12 @@ public final class StageView extends View {
                         {R.string.st_lic7_t, R.string.st_lic7_b}, {R.string.st_lic8_t, R.string.st_lic8_b}};
                 p.cards = new ArrayList<>();
                 for (int[] card : cards) p.cards.add(new String[]{s(card[0]), s(card[1])});
+                p.hint = s(R.string.st_hint_back);
+                break;
+            }
+            case S_MIT: {
+                p = wide(screen, s(R.string.st_cat_about), s(R.string.st_mit));
+                p.lines = java.util.Arrays.asList(MIT_TEXT);
                 p.hint = s(R.string.st_hint_back);
                 break;
             }
@@ -2034,16 +2196,14 @@ public final class StageView extends View {
                     return saved;
                 }).reason = s(R.string.st_lyrics_net_hint);
                 Page.Section sec = p.section(null, false);
-                Page.Opt status = sec.add(new Page.Opt(s(R.string.st_lyrics_status), null));
-                status.description = host.songInfo();
-                status.enabled = false;
                 Page.Opt access = sec.add(new Page.Opt(s(R.string.st_lyrics_access), host::openNotificationAccess));
-                access.description = host.notificationAccess() ? s(R.string.st_lyrics_access_on) : s(R.string.st_lyrics_access_off);
+                access.description = host.notificationAccess() ? host.songInfo() : s(R.string.st_lyrics_access_off);
                 access.forward = true;
                 link(sec, s(R.string.st_lyrics_look), S_LYRLOOK);
-                Page.Opt shift = sec.add(new Page.Opt(s(R.string.st_lyr_shift), this::chooseShift));
-                shift.description = song == null ? s(R.string.st_lyr_idle) : shiftText((int) song.userShift);
-                shift.enabled = song != null;
+                Page.Section tune = p.section(null, true);
+                Page.Opt time = tune.add(new Page.Opt(s(R.string.st_time_adjust), () -> startAdjust(ADJ_TIME)));
+                time.enabled = song != null && song.hasLines();
+                tune.add(new Page.Opt(s(R.string.st_place_adjust), () -> startAdjust(ADJ_PLACE)));
                 p.rowHeight = 62;
                 p.descHeight = 90;
                 p.hint = s(R.string.st_hint_apply);
@@ -2743,6 +2903,10 @@ public final class StageView extends View {
         }
         if (capture != CAP_NONE) {
             captureKey(event);
+            return true;
+        }
+        if (adjust != ADJ_NONE) {
+            adjustKey(event);
             return true;
         }
         if (popupTitle != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0

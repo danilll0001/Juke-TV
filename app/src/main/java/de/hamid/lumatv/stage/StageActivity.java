@@ -145,7 +145,8 @@ public final class StageActivity extends Activity implements StageView.Host {
         }
         homeVariant = getResources().getBoolean(R.bool.is_home_variant);
         android.content.SharedPreferences prefs = getSharedPreferences("luma_home", MODE_PRIVATE);
-        look = new Look(prefs);
+        viewPrefs = new ViewPrefs(prefs, false);
+        look = new Look(viewPrefs);
         recents = new RecentStore(prefs);
         watch = DeviceWatch.get(this);
         watch.attach(front);
@@ -284,6 +285,7 @@ public final class StageActivity extends Activity implements StageView.Host {
         setIntent(intent);
         if (intent.hasCategory(Intent.CATEGORY_HOME) || intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) {
             // Home leaves the settings opened from the classic view: the resume goes back there.
+            useClassicSettings(false);
             fromClassic = false;
             stage.goHome();
         }
@@ -445,6 +447,7 @@ public final class StageActivity extends Activity implements StageView.Host {
 
     /** Switches to the classic view and keeps it as the Home view until the person switches back. */
     @Override public void openClassic() {
+        useClassicSettings(false);
         fromClassic = false;
         getSharedPreferences("luma_home", MODE_PRIVATE).edit().putString("stage_look_ui_mode", "classic").commit();
         startActivity(new Intent(this, DashboardActivity.class));
@@ -1033,12 +1036,14 @@ public final class StageActivity extends Activity implements StageView.Host {
         if (intent != null && stage != null && intent.getBooleanExtra("juke_tour", false)) {
             intent.removeExtra("juke_tour");
             fromClassic = true;
+            useClassicSettings(true);
             stage.post(stage::startClassicTour);
             return;
         }
         if (intent == null || stage == null || !intent.getBooleanExtra("juke_settings", false)) return;
         intent.removeExtra("juke_settings");
         fromClassic = true;
+        useClassicSettings(true);
         stage.post(() -> {
             stage.goHome();
             stage.openSettings();
@@ -1046,12 +1051,51 @@ public final class StageActivity extends Activity implements StageView.Host {
     }
 
     @Override public void openNewView() {
+        useClassicSettings(false);
         fromClassic = false;
         getSharedPreferences("luma_home", MODE_PRIVATE).edit().putString("stage_look_ui_mode", "new").commit();
         stage.goHome();
     }
 
+    private ViewPrefs viewPrefs;
+
+    /** Settings opened from the classic view change the classic view only. */
+    private void useClassicSettings(boolean classic) {
+        if (viewPrefs == null || viewPrefs.classic == classic) return;
+        viewPrefs.classic = classic;
+        look.load();
+        music.useClassic(classic);
+        stage.lookReloaded();
+    }
+
+    @Override public boolean storageAccess() {
+        return Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
+    }
+
+    @Override public void openStorageAccess() {
+        final String command = "adb shell appops set --uid " + getPackageName() + " MANAGE_EXTERNAL_STORAGE allow";
+        new AlertDialog.Builder(this, R.style.LumaDialog)
+                .setTitle(R.string.st_storage_access)
+                .setMessage(getString(R.string.st_storage_dialog, command))
+                .setPositiveButton(R.string.st_lyrics_open_page, (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                    } catch (RuntimeException noAppPage) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        } catch (RuntimeException missing) {
+                            toast(getString(R.string.st_lyrics_no_page));
+                        }
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .setOnDismissListener(dialog -> stage.requestFocus())
+                .show();
+    }
+
     @Override public void openClassicOptions() {
+        useClassicSettings(false);
         fromClassic = false;
         startActivity(new Intent(this, de.hamid.lumatv.ui.DashboardActivity.class).putExtra("juke_menu", true));
     }

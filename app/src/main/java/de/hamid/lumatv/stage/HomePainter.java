@@ -676,6 +676,8 @@ final class HomePainter {
         boolean words = f.lyricNotes || (f.lyricCur != null && !f.lyricCur.isEmpty());
         if (!title && !words) return;
         Look look = f.look;
+        int moved = c.save();
+        c.translate(look.lyricsX, look.lyricsY);
         boolean dock = look.dock();
         Walls.Region region = f.scene == null ? null : dock ? f.scene.wall.tl : f.scene.wall.tr;
         boolean bright = region != null && region.pol == Walls.POL_DARK;
@@ -740,6 +742,7 @@ final class HomePainter {
         }
         if (next) lyricLine(c, dock, homeText(f, Type.PRIMARY, side, 0f, Color2.fade(ink, .5f * e)), f.lyricNext, y, sideH, width);
         g.font(type.manrope(500), 20, 0, 0).clearShadowLayer();
+        c.restoreToCount(moved);
     }
 
     private void lyricLine(Canvas c, boolean left, TextPaint p, String text, float top, float height, float width) {

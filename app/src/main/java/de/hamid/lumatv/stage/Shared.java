@@ -8,7 +8,10 @@ import android.graphics.Canvas;
 public final class Shared {
     private Shared() {}
 
-    private static Look look(Context c) { return new Look(c.getSharedPreferences("luma_home", Context.MODE_PRIVATE)); }
+    /** The classic view's own settings. */
+    private static Look look(Context c) {
+        return new Look(new ViewPrefs(c.getSharedPreferences("luma_home", Context.MODE_PRIVATE), true));
+    }
 
     /** The accent colour, or 0 when none is chosen. */
     public static int accent(Context c) {

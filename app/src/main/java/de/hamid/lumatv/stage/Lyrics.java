@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 final class Lyrics {
     static final int SEARCHING = 0, FOUND = 1, MISSING = 2, NO_INTERNET = 3, UNTIMED = 4, OFFLINE = 5;
     /** A moment early, so the eye has a word when it is sung. */
-    private static final long LEAD_MS = 150;
+    private static final long LEAD_MS = 80;
     private static final Pattern STAMP = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
     private static final Pattern WORD_STAMP = Pattern.compile("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>");
     private static final Pattern WORDS = Pattern.compile("\\S+\\s*");
@@ -81,6 +81,18 @@ final class Lyrics {
     boolean playing() { return speed > 0; }
 
     boolean hasLines() { return lines.length > 0; }
+
+    int lineCount() { return lines.length; }
+
+    String lineText(int i) { return text(i); }
+
+    /** The line about to be sung, to pick in the timing screen. */
+    int nextIndex() { return Math.max(0, Math.min(lines.length - 1, indexAt(now()) + 1)); }
+
+    /** "This line starts now": sets the manual shift so that it does. */
+    void align(int i) {
+        if (i >= 0 && i < lines.length) userShift += now() - lines[i].start;
+    }
 
     private String text(int i) { return i < 0 || i >= lines.length ? "" : lines[i].text; }
 
@@ -393,7 +405,10 @@ final class Lyrics {
         float[] weight = new float[words.size()];
         float total = 0;
         for (int i = 0; i < weight.length; i++) total += weight[i] = syllables(words.get(i));
-        long span = Math.max(500, Math.min(until - line.start - 80, 700 + Math.round(total * 330)));
+        // Singing usually fills the time up to the next line; only a long pause leaves music before it.
+        long gap = until - line.start;
+        float spoken = 900 + total * 330;
+        long span = (long) Math.max(500, Math.min(gap - 80, Math.max(spoken, Math.min(gap * .92f, total * 620))));
         line.words = words.toArray(new String[0]);
         line.starts = new long[weight.length];
         line.ends = new long[weight.length];

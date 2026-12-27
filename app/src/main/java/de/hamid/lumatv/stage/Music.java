@@ -31,7 +31,14 @@ public final class Music {
 
     public void close() { closed = true; }
 
-    private SharedPreferences prefs() { return context.getSharedPreferences("luma_home", Context.MODE_PRIVATE); }
+    private boolean classic;
+
+    /** Read the classic view's lyrics settings instead of Juke's. */
+    public void useClassic(boolean on) { classic = on; }
+
+    private SharedPreferences prefs() {
+        return new ViewPrefs(context.getSharedPreferences("luma_home", Context.MODE_PRIVATE), classic);
+    }
 
     private boolean on() { return prefs().getBoolean("stage_look_lyrics_on", true); }
 
@@ -53,7 +60,7 @@ public final class Music {
     /** Shifts the words of the current song; kept for this song. */
     void shift(long delta) {
         if (current == null) return;
-        current.userShift = Math.max(-15_000, Math.min(15_000, current.userShift + delta));
+        current.userShift = Math.max(-150_000, Math.min(150_000, current.userShift + delta));
         prefs().edit().putInt("stage_sync_" + current.key().hashCode(), (int) current.userShift).apply();
         changed.run();
     }
@@ -134,7 +141,7 @@ public final class Music {
         } else {
             song = new Lyrics(title.trim(), artist, album == null ? "" : album.trim(), duration);
             String pkg = controller.getPackageName().toLowerCase(Locale.ROOT);
-            song.video = (pkg.contains("youtube") && !pkg.contains("music")) || pkg.contains("tizentube") || pkg.contains("cobalt");
+            song.video = pkg.contains("youtube") || pkg.contains("tizentube") || pkg.contains("cobalt");
             song.userShift = prefs().getInt("stage_sync_" + key.hashCode(), 0);
             song.state = fromNet() ? Lyrics.SEARCHING : Lyrics.NO_INTERNET;
             current = song;
@@ -316,7 +323,7 @@ public final class Music {
             main.post(() -> {
                 if (closed || wanted != current) return;
                 // A video with a longer intro: start the words that much later.
-                wanted.videoShift = extra > 4000 && extra < 60_000 ? extra - 3000 : 0;
+                wanted.videoShift = extra > 4000 && extra < 120_000 ? extra - 3000 : 0;
                 if (timed != null && (wanted.parseFile(words) || wanted.parse(timed))) {
                     wanted.state = Lyrics.FOUND;
                 } else if (untimed != null && wanted.spread(untimed)) {

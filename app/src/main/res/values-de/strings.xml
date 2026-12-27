@@ -534,4 +534,16 @@
     <string name="tour_cb11">Wenn du einen USB-Stick oder ein Gerät anschließt, erscheint oben rechts ein Hinweis.</string>
     <string name="tour_cb14">Fertig! Alle Einstellungen findest du jederzeit hinter dem Zahnrad.</string>
     <string name="st_service_title">Juke TV: Geräte-Hinweise aktiv</string>
+    <!-- Update 16 -->
+    <string name="st_lyr_untimed_short">ohne Zeitmarken</string>
+    <string name="st_time_adjust">Zeit einstellen</string>
+    <string name="st_place_adjust">Position verschieben</string>
+    <string name="st_place_keys">Pfeile: verschieben (halten = schneller) · OK: speichern · Zurück: abbrechen</string>
+    <string name="st_place_saved">Position gespeichert</string>
+    <string name="st_time_pick">Zeile mit ↑↓ wählen und OK genau dann drücken, wenn sie gesungen wird:</string>
+    <string name="st_time_keys">←→: 0,1 s früher/später · Zurück: fertig · Versatz %1$s</string>
+    <string name="st_time_saved">Zeit gespeichert (%1$s)</string>
+    <string name="st_storage_access">USB-Speicher erkennen</string>
+    <string name="st_storage_dialog">Manche Fernseher zeigen USB-Sticks nur Apps mit Zugriff auf alle Dateien. Juke TV nutzt ihn nur, um Sticks zu bemerken. Fehlt die Seite, geht es am Computer mit:\n%1$s</string>
+    <string name="st_mit">Lizenztext (MIT)</string>
 </resources>

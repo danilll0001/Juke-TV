@@ -196,6 +196,7 @@ public final class DashboardActivity extends Activity {
         TileView.glass = clear;
         music = new de.hamid.lumatv.stage.Music(this, main, net, this::showSong, line -> { });
         style = de.hamid.lumatv.stage.Shared.style(this);
+        music.useClassic(true);
         main.post(() -> handleMenuRequest(getIntent()));
         if (state != null) pendingFocusKey = state.getString(STATE_FOCUS);
         setContentView(buildPage());

@@ -85,6 +85,8 @@ final class Look {
     /** 1 or 3 lines. */
     int lyricsLines;
     String lyricsColor;
+    /** How far the words were moved from their place, in stage units. */
+    int lyricsX, lyricsY;
     /** 0 Pop, 1 Glass, 2 Marimba, 3 Retro, 4 Soft. */
     int soundTheme;
     /** 0 calm, 1 normal, 2 ultra. */
@@ -100,6 +102,11 @@ final class Look {
     Look(SharedPreferences prefs) {
         this.prefs = prefs;
         migrate();
+        load();
+    }
+
+    /** Reads every setting (again after switching between the views' own settings). */
+    final void load() {
         bg = BG_PHOTO; // Hell and Dunkel were removed: the photo background is the only one.
         layout = pick("layout", LAYOUTS, LAYOUT_DOCK);
         apps = pick("apps", SHOWS, SHOW_BOTH);
@@ -145,6 +152,8 @@ final class Look {
         lyricsSize = Math.max(0, Math.min(3, prefs.getInt(P + "lyrics_size", 1)));
         lyricsLines = prefs.getInt(P + "lyrics_lines", 3) == 1 ? 1 : 3;
         lyricsColor = pick("lyrics_color", ACCENTS, ACCENT_WHITE);
+        lyricsX = prefs.getInt(P + "lyrics_x", 0);
+        lyricsY = prefs.getInt(P + "lyrics_y", 0);
     }
 
     /** One-time clean-up for Update 12: the inputs button shows again, app folders are gone. */
@@ -415,6 +424,14 @@ final class Look {
     boolean setLyricsLines(int lines) {
         if (!put("lyrics_lines", lines)) return false;
         lyricsLines = lines;
+        return true;
+    }
+
+    boolean setLyricsPosition(int x, int y) {
+        int nx = Math.max(-1700, Math.min(1700, x)), ny = Math.max(-900, Math.min(900, y));
+        if (!prefs.edit().putInt(P + "lyrics_x", nx).putInt(P + "lyrics_y", ny).commit()) return false;
+        lyricsX = nx;
+        lyricsY = ny;
         return true;
     }
 

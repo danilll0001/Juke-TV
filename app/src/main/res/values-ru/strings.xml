@@ -526,4 +526,16 @@
     <string name="tour_cb11">Когда вы подключаете флешку или устройство, вверху справа появляется уведомление.</string>
     <string name="tour_cb14">Готово! Все настройки всегда доступны через шестерёнку.</string>
     <string name="st_service_title">Juke TV: уведомления об устройствах включены</string>
+    <!-- Update 16 -->
+    <string name="st_lyr_untimed_short">без меток времени</string>
+    <string name="st_time_adjust">Настроить время</string>
+    <string name="st_place_adjust">Переместить</string>
+    <string name="st_place_keys">Стрелки: двигать (удерживать — быстрее) · OK: сохранить · «Назад»: отмена</string>
+    <string name="st_place_saved">Положение сохранено</string>
+    <string name="st_time_pick">Выберите строку ↑↓ и нажмите OK, когда её поют:</string>
+    <string name="st_time_keys">←→: 0,1 с раньше/позже · «Назад»: готово · сдвиг %1$s</string>
+    <string name="st_time_saved">Время сохранено (%1$s)</string>
+    <string name="st_storage_access">Распознавать USB-накопители</string>
+    <string name="st_storage_dialog">Некоторые телевизоры показывают USB-накопители только приложениям с доступом ко всем файлам. Juke TV использует его только для их обнаружения. Если страницы нет, выполните на компьютере:\n%1$s</string>
+    <string name="st_mit">Текст лицензии (MIT)</string>
 </resources>
